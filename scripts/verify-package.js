@@ -195,7 +195,7 @@ const verify = async (workspace) => {
 
   // Running each of the others with no arguments prints its usage, which also
   // proves the usage text names the npx invocation rather than `npm run`.
-  for (const subcommand of ['parse', 'ingest', 'search']) {
+  for (const subcommand of ['parse', 'ingest', 'search', 'restore']) {
     const result = spawnSync(bin, [subcommand], {
       cwd: cwdDir,
       encoding: 'utf8',

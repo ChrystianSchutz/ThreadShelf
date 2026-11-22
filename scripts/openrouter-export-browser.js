@@ -14,7 +14,7 @@
  * Selectors match OpenRouter's chat UI as of 2026-06 (see
  * test/playwright/openrouter-export.spec.js for the contract).
  */
-(async () => {
+(async (deliver) => {
   const CONFIG = { SCROLL_PAUSE_MS: 350, MAX_SCROLLS: 250 };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -68,14 +68,10 @@
       document.querySelectorAll('[data-testid="user-message"], [data-testid="assistant-message"]'),
     );
     const turns = [];
-    const seen = new Set();
     for (const el of els) {
       const role = el.getAttribute('data-testid') === 'user-message' ? 'user' : 'assistant';
       const content = messageBody(el);
       if (!content) continue;
-      const key = `${role}:${content}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
       const turn = { role, content };
       if (role === 'assistant') {
         const model = getModel(el);
@@ -147,7 +143,8 @@
     console.error('No messages found. Open a chat, scroll it fully, and run again.');
     return;
   }
+  if (deliver) return deliver(buildPayload(turns, document.title));
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   download(buildPayload(turns, document.title), `openrouter-${safeName(document.title)}-${stamp}.json`);
   console.log(`Exported ${turns.length} messages (single chat).`);
-})();
+})(/* ThreadShelf capture callback */);

@@ -18,6 +18,7 @@ const pkg = require('../package.json');
 
 const SUBCOMMANDS = {
   parse: '../dist/src/cli.js',
+  restore: '../dist/src/restore-cli.js',
   ingest: '../dist/src/ingest-cli.js',
   search: '../dist/src/search-cli.js',
 };
@@ -45,6 +46,7 @@ Usage:
   npx threadshelf search "<query>" [...]  Search the archive from the terminal
   npx threadshelf ingest <folder> [...]   Ingest a folder of exports
   npx threadshelf parse <file> [...]      Parse one export to normalized JSON
+  npx threadshelf restore <file> <dir>    Restore a library backup into a new directory
   npx threadshelf mcp                     Start the MCP stdio server
                                           (npx threadshelf-mcp is equivalent)
 

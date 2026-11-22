@@ -644,6 +644,23 @@ const readThreadScope = async (where: string): Promise<Record<string, unknown>[]
   return tbl.query().where(where).limit(Number.MAX_SAFE_INTEGER).toArray();
 };
 
+export async function archiveBackupRows(): Promise<StoredThreadRow[]> {
+  const rows = await readThreadScope("indexPending NOT IN ('delete', 'reset')");
+  return rows.map(storedThreadRow);
+}
+
+export async function restoreFileRows(
+  collection: string,
+  sourceFile: string,
+  provider: string,
+  conversations: ThreadConversationInput[],
+) {
+  const rows = threadRows(collection, sourceFile, provider, conversations, 'all');
+  await withCollectionWriteLock(THREADS_TABLE, () =>
+    replaceThreadRowsLocked(threadFileFilter(collection, sourceFile), rows),
+  );
+}
+
 const snapshotFingerprint = (rows: Record<string, unknown>[]): string =>
   createHash('sha256')
     .update(JSON.stringify(rows.map((row) => JSON.stringify(row)).sort()))
@@ -655,7 +672,10 @@ const snapshotFingerprint = (rows: Record<string, unknown>[]): string =>
 export const replaceImportedFiles = async (
   collection: string,
   files: readonly ImportedFile[],
-  options: ChunkWriteOptions & { readonly clearFirst?: boolean } = {},
+  options: ChunkWriteOptions & {
+    readonly clearFirst?: boolean;
+    readonly requireFullCapture?: boolean;
+  } = {},
 ): Promise<number> =>
   withCollectionWriteLock(collection, async () => {
     const scope = options.clearFirst
@@ -709,6 +729,18 @@ export const replaceImportedFiles = async (
                 (turn, index) =>
                   JSON.stringify(text(turn)) === JSON.stringify(text(conversation.turns[index])),
               );
+          if (
+            options.requireFullCapture &&
+            importedTurns.length &&
+            (!sharedPrefix || conversation.turns.length < importedTurns.length)
+          ) {
+            throw Object.assign(
+              new Error(
+                'The capture omits or changes previously saved turns. Load the complete conversation and try again.',
+              ),
+              { status: 409 },
+            );
+          }
           if (localTurns.length && /:\d+$/.test(conversation.key) && !sharedPrefix) {
             const suffix = createHash('sha256')
               .update(String(old.turnsJson))
@@ -1264,7 +1296,10 @@ export const scanChunkMeta = async (collection: string): Promise<ChunkMetaRow[]>
   }
 };
 
-export const listSourceFilesInCollection = async (collection: string): Promise<string[]> => {
+export const listSourceFilesInCollection = async (
+  collection: string,
+  strict = false,
+): Promise<string[]> => {
   try {
     const tbl = await openTable(collection);
     if (!tbl) return [];
@@ -1275,6 +1310,7 @@ export const listSourceFilesInCollection = async (collection: string): Promise<s
     }
     return [...files].sort();
   } catch (error) {
+    if (strict) throw error;
     console.warn(`[store:listSourceFiles:${collection}]`, error);
     return [];
   }
@@ -1349,13 +1385,14 @@ export const getCollectionStats = async (collection: string): Promise<Collection
   return value;
 };
 
-export const listCollections = async (): Promise<string[]> => {
+export const listCollections = async (strict = false): Promise<string[]> => {
   try {
     const database = await getDb();
     const names = await database.tableNames();
     // "__"-prefixed tables are internal (e.g. __threads), never user collections.
     return names.filter((name) => name !== 'Default' && !name.startsWith('__')).sort();
   } catch (error) {
+    if (strict) throw error;
     console.warn('[store:listCollections]', error);
     return [];
   }

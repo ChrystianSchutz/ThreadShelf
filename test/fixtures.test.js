@@ -9,6 +9,16 @@ const fixturesDir = join(__dirname, 'fixtures');
 
 const cases = [
   {
+    name: 'Codex session',
+    file: 'codex-session.jsonl',
+    expected: [{ user: 'Find the sample parser.' }, { ai: 'The sample parser is local.' }],
+  },
+  {
+    name: 'Claude Code session',
+    file: 'claude-code-session.jsonl',
+    expected: [{ user: 'Explain the fixture.' }, { ai: 'It uses synthetic data.' }],
+  },
+  {
     name: 'Gemini multilingual fixture',
     file: 'gemini-polish.json',
     expected: [

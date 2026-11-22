@@ -1,0 +1,34 @@
+# Archive workflows
+
+## Bring your history
+
+Drop an official ChatGPT or Claude ZIP on **Add data**, including ChatGPT exports split into numbered conversation files. The import lists unrelated ZIP entries it skipped. Google AI Studio Drive ZIPs containing a `Google AI Studio/` folder also support local attachment references. Linked PNG, JPEG, GIF, WebP and PDF files in supported ZIP messages open beside the archived turn. Limits per ZIP are 20,000 entries and 512 MiB of expanded content, with 256 MiB per conversation file and 32 MiB per attachment.
+
+Choose a folder of Codex or Claude Code JSONL sessions to index user prompts and assistant text. The folder watcher supports JSONL. Codex stores sessions under `~/.codex/sessions` and Claude Code under `~/.claude/projects`. Tool arguments and tool results are excluded. These parsers follow undocumented transcript formats tested against the repository's synthetic fixtures.
+
+For OpenRouter, open **Add data → Set up one-click capture**. Drag the link to the bookmarks bar, open a chat and click **Save to ThreadShelf**. Keep the local server running on the same origin. Allow its popup. The bookmark reads the conversation rendered by OpenRouter and saves it to the local OpenRouter collection. Check that earlier messages have loaded when saving long threads.
+
+## Use past work
+
+Choose **Ask the archive** on Search, select a local llama.cpp model and ask a question. The model uses up to six retrieved passages from the selected collection. Click a numbered reference to open its turn. A model can misinterpret a passage, so the source list remains available.
+
+Use **bookmark** beside a turn to save its text or a selection with a tag. Reopen or filter saved passages from the Search page. Bookmarks are stored in this browser.
+
+## Search public sources
+
+Select **Exa**, **Firecrawl** or **Perplexity** in the Search source menu. Each sends the separately entered web query to the selected provider after you click Search. These services require your own server-side `EXA_API_KEY`, `FIRECRAWL_API_KEY` or `PERPLEXITY_API_KEY`. Restart ThreadShelf after configuring a key. Web search results link to the original pages. No archive passages are attached to a web search.
+
+For a local search gateway, set the matching `EXA_PROXY_URL`, `FIRECRAWL_PROXY_URL` or `PERPLEXITY_PROXY_URL` to its loopback base URL, including the path prefix. Set the provider key to the gateway-issued key. With no proxy configured, requests go to the official endpoint.
+
+## Move your library
+
+Open **Settings → Library backup → Download backup**. Store the downloaded file privately. It contains normalized conversations and continuations, collections, linked attachments, master prompts, and this browser's pins, passage bookmarks and saved searches. Downloaded models, API keys, original export files and external Obsidian vaults are outside the portable archive. Re-index older collections that predate stored conversations before backing them up.
+
+On the destination computer, restore into a new directory and run ThreadShelf with that data directory. For a source checkout, use `npx tsx src/restore-cli.ts <file> <new-directory>`.
+
+```sh
+npx threadshelf restore threadshelf-library.json.gz restored-library
+npx threadshelf --data-dir restored-library
+```
+
+Open **Settings → Library backup → Restore on another computer → Restore browser bookmarks** in the restored library. Search vectors rebuild locally. A backup supports up to 512 MiB of uncompressed portable JSON. Importing original source files after migration can create a second copy because restored source identifiers are portable.

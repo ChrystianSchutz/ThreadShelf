@@ -1,0 +1,2 @@
+{"type":"user","sessionId":"sample-session","message":{"role":"user","content":"Explain the fixture."}}
+{"type":"assistant","sessionId":"sample-session","message":{"role":"assistant","content":[{"type":"text","text":"It uses synthetic data."}]}}

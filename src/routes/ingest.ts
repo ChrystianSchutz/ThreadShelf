@@ -3,7 +3,11 @@ import multer from 'multer';
 import { join, basename, dirname, normalize, resolve, relative, isAbsolute } from 'path';
 import { existsSync, mkdirSync } from 'fs';
 import { copyFile, mkdir, rm } from 'fs/promises';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
+import { readFile } from 'node:fs/promises';
+import { requireLoopback } from './loopback.js';
+import { parseConversationGroups } from '../parser.js';
+import { replaceImportedFiles } from '../store.js';
 import { dataPath } from '../paths.js';
 import { ingestFolder, listExportFiles } from '../ingest.js';
 import { listSourceFilesInCollection } from '../store.js';
@@ -177,6 +181,42 @@ router.get('/api/ingest-preview', async (req, res) => {
   } catch (e) {
     console.error('[/api/ingest-preview]', e);
     res.status(500).json({ error: (e as Error).message });
+  }
+});
+
+router.post('/api/ingest-capture', requireLoopback, upload.single('file'), async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'Expected a captured conversation' });
+  try {
+    if (file.size > 16 * 1024 * 1024)
+      return res.status(413).json({ error: 'Captured conversation exceeds 16 MiB' });
+    let data;
+    let url;
+    try {
+      data = JSON.parse(await readFile(file.path, 'utf8'));
+      url = new URL(data.sourceUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid capture' });
+    }
+    const room = url.searchParams.get('room');
+    if (url.origin !== 'https://openrouter.ai' || !room || data.platform !== 'openrouter')
+      return res.status(400).json({ error: 'Expected an OpenRouter chat' });
+    const parsed = parseConversationGroups(data);
+    if (
+      parsed.error ||
+      parsed.conversations.length !== 1 ||
+      !parsed.conversations[0]!.key.startsWith('openrouter:')
+    )
+      return res.status(400).json({ error: 'No readable OpenRouter conversation' });
+    const sourceFile = 'capture://openrouter/' + createHash('sha256').update(room).digest('hex');
+    await replaceImportedFiles(
+      'openrouter',
+      [{ sourceFile, provider: 'openrouter', conversations: parsed.conversations }],
+      { signal: abortOnDisconnect(req, res).signal, requireFullCapture: true },
+    );
+    res.json({ saved: true });
+  } finally {
+    await cleanupUploadedTemps([file]);
   }
 });
 

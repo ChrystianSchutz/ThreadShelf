@@ -4,6 +4,7 @@ import { Icons } from '../icons';
 import { api } from '../api';
 import { collLabel, fmtTime, isPotentialExport } from '../utils';
 import { NewCollectionModal } from './NewCollectionModal';
+import { CaptureBookmark } from './CaptureBookmark';
 
 function formatProgressStep(event: IngestStreamEvent): string {
   const total = event.totalFiles || 1;
@@ -44,7 +45,10 @@ function formatCompletedMessage(event: IngestStreamEvent): string {
   const summary = `Indexed ${conversations} conversations as ${result?.ingested ?? 0} chunks from ${fileCount} files in ${fmtTime(result?.elapsedMs ?? 0)}.`;
   return errorCount
     ? `${summary} ${errorCount} file${errorCount === 1 ? '' : 's'} failed.`
-    : summary;
+    : summary +
+        (result?.ignoredEntries?.length
+          ? ` Skipped ${result.ignoredEntries.length} unrelated ZIP entries: ${result.ignoredEntries.slice(0, 6).join(', ')}.`
+          : '');
 }
 
 interface IndexingViewProps {
@@ -230,7 +234,7 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
 
     if (useUpload && coll === 'chunks') {
       const first = relativePathOf(uploadFiles[0]!).replace(/\\/g, '/');
-      coll = first.split('/').filter(Boolean)[0] ?? coll;
+      if (first.includes('/')) coll = first.split('/').filter(Boolean)[0] ?? coll;
     }
 
     if (!useUpload && !path.trim()) {
@@ -308,7 +312,8 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         >
           <div>
             <b style={{ color: 'var(--text-1)' }}>OpenRouter</b> — no built-in export. Run a
-            browser-console script, then index the downloaded folder:
+            browser-console script for a batch export, or save individual chats with the bookmark:
+            <CaptureBookmark />
             <ol style={{ margin: '6px 0', paddingLeft: 20, lineHeight: 1.7 }}>
               <li>Open openrouter.ai signed in, with your chat list visible.</li>
               <li>
@@ -386,8 +391,8 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         <h3>Drop a folder of exports here</h3>
         <p>
           Supported: Google AI Studio, OpenRouter, ChatGPT/OpenAI, Claude/Anthropic, LM Studio, and
-          Grok JSON exports. Subfolders are recursed; account metadata files are skipped
-          automatically.
+          Grok JSON exports, ChatGPT and Claude ZIPs, and Codex and Claude Code JSONL sessions.
+          Subfolders are recursed; account metadata files are skipped automatically.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <input
@@ -405,6 +410,20 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
           <button className="btn primary" onClick={() => pickerRef.current?.click()}>
             {Icons.folder} Choose folder
           </button>
+          <label className="btn">
+            Choose exports
+            <input
+              aria-label="Choose export files"
+              type="file"
+              accept=".zip,.json,.jsonl"
+              multiple
+              hidden
+              onChange={(e) => {
+                applyPickedFiles(Array.from(e.target.files ?? []));
+                e.target.value = '';
+              }}
+            />
+          </label>
           {pickedLabel && (
             <span
               id="folderChosenLabel"

@@ -1,4 +1,6 @@
+import { attachmentMeta } from './imported-assets.js';
 import type { Turn } from './validation.js';
+import { agentProvider, agentConversations, decodeTranscript } from './agent-transcript.js';
 
 // --- Public types ---
 
@@ -129,6 +131,8 @@ export type Provider =
   | 'openai'
   | 'openrouter'
   | 'lm-studio'
+  | 'codex'
+  | 'claude-code'
   | 'grok'
   | 'unknown';
 
@@ -139,7 +143,7 @@ export const detectProvider = (data: unknown): Provider => {
   if (isOpenAIFormat(data)) return 'openai';
   if (isOpenRouterFormat(data)) return 'openrouter';
   if (isLMStudioFormat(data)) return 'lm-studio';
-  return 'unknown';
+  return agentProvider(data) ?? 'unknown';
 };
 
 // --- Internal types ---
@@ -246,7 +250,7 @@ const isGrokFormat = (data: unknown): boolean => {
 
 const parseInput = (input: unknown): { data: unknown; error?: string } => {
   try {
-    return { data: typeof input === 'string' ? JSON.parse(input) : input };
+    return { data: typeof input === 'string' ? decodeTranscript(input) : input };
   } catch (e) {
     return { data: undefined, error: `Invalid JSON: ${(e as Error).message}` };
   }
@@ -262,7 +266,11 @@ const parseConversations = (input: unknown, options: ParseOptions = {}): ParseRe
   if (parsed.error) return { conversations: [], error: parsed.error };
   const { data } = parsed;
 
-  switch (detectProvider(data)) {
+  const provider = detectProvider(data);
+  switch (provider) {
+    case 'codex':
+    case 'claude-code':
+      return { conversations: agentConversations(data as unknown[], provider, options) };
     case 'google-ai-studio':
       return buildGoogleConversation(data as AnyObj, options);
     case 'grok':
@@ -375,9 +383,12 @@ const buildGoogleConversation = (data: AnyObj, options: ParseOptions = {}): Pars
         imagenTurn.generatedImages.length > 0
       ) {
         turns.push(
-          withMeta(model ? { ai: '[image]', model } : { ai: '[image]' }, {
-            createdAt,
-          }),
+          withMeta(
+            { ai: '[image]', ...(model ? { model } : {}), ...attachmentMeta(imagenTurn) },
+            {
+              createdAt,
+            },
+          ),
         );
       }
     }
@@ -420,7 +431,7 @@ const buildGoogleConversation = (data: AnyObj, options: ParseOptions = {}): Pars
       if (typeof text === 'string' && text.trim()) {
         turns.push(withMeta({ user: text.trim() }, { createdAt }));
       } else if (c.driveImage) {
-        turns.push(withMeta({ user: '[image]' }, { createdAt }));
+        turns.push(withMeta({ user: '[image]', ...attachmentMeta(c) }, { createdAt }));
       }
       continue;
     }
@@ -565,8 +576,9 @@ const buildAnthropicConversations = (data: unknown, options: ParseOptions = {}):
       const extracted = extractAnthropicMessageContent(msg);
 
       if ((sender === 'human' || sender === 'user') && includeUser) {
-        const text = extracted.userText;
-        if (text) turns.push(withMeta({ user: text }, { createdAt }));
+        const assetMeta = attachmentMeta(msg);
+        const text = extracted.userText || (assetMeta.archiveAssets ? '[Attachment]' : '');
+        if (text) turns.push(withMeta({ user: text, ...assetMeta }, { createdAt }));
       } else if (sender === 'assistant' || sender === 'model') {
         if (includeThinking) {
           for (const thought of extracted.thinkingTexts) {
@@ -705,16 +717,20 @@ const buildOpenAIConversations = (data: unknown, options: ParseOptions = {}): Co
     for (const node of path) {
       const message = node?.message as AnyObj | undefined;
       const role = (message?.author as AnyObj)?.role as string | undefined;
-      const text = extractOpenAIText(message?.content);
+      const assetMeta = attachmentMeta(message);
+      const text =
+        extractOpenAIText(message?.content) || (assetMeta.archiveAssets ? '[Attachment]' : '');
       const model = getOpenAIModel(message, conversation);
       const createdAt = getTimestamp(message, conversation);
       if (!text) continue;
       if (role === 'assistant' && message && isOpenAITechnicalArtifact(message, text)) continue;
 
       if (role === 'user' && includeUser) {
-        turns.push(withMeta({ user: text }, { createdAt }));
+        turns.push(withMeta({ user: text, ...assetMeta }, { createdAt }));
       } else if (role === 'assistant' && includeAi) {
-        turns.push(withMeta(model ? { ai: text, model } : { ai: text }, { createdAt }));
+        turns.push(
+          withMeta({ ai: text, ...(model ? { model } : {}), ...assetMeta }, { createdAt }),
+        );
       }
     }
 

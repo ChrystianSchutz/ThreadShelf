@@ -6,6 +6,8 @@ local embedding, local vector storage, and a React browser UI.
 Conversation generation is an optional layer on top of the archive. The
 `llama.cpp` path is local; the explicitly selected OpenRouter path is external.
 
+ZIP imports use a bounded entry reader in `src/archive-zip.ts`. Local Codex and Claude Code sessions pass through `src/agent-transcript.ts`. Portable library exports use the normalized thread table and rebuild vectors after restore. See [Archive workflows](ARCHIVE_WORKFLOWS.md) for format limits, external search providers and restore commands.
+
 ## High-Level Flow
 
 ```text

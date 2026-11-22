@@ -5,6 +5,7 @@ import { useHealthQuery, useSearchQuery, useFilesQuery } from '../queries';
 import { Icons } from '../icons';
 import { collLabel, shortPath, fmtDateShort, moreLikeThisQuery } from '../utils';
 import { Empty } from '../components/Empty';
+import { ArchiveTools } from '../components/ArchiveTools';
 import { ResultCard } from '../components/ResultCard';
 import { Topbar } from '../components/Topbar';
 import { getProvider } from '../constants';
@@ -476,6 +477,7 @@ export function SearchPage() {
             </div>
           )}
 
+          <ArchiveTools key={activeColl} collection={activeColl} />
           <div className="search-card">
             <span className="search-ico">{Icons.searchLg}</span>
             <input

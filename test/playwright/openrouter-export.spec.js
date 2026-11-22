@@ -45,6 +45,13 @@ test.describe('OpenRouter export script', () => {
     await page.addScriptTag({ path: resolve('scripts/openrouter-export-browser.js') });
     const turns = await page.evaluate(() => window.__ORX.extractTurns());
     expect(turns.map((t) => t.role)).toEqual(['user', 'assistant']);
+    const repeated = await page.evaluate(() => {
+      const first = document.querySelector('[data-testid="user-message"]');
+      first.closest('[data-message-id]').parentElement.append(first.cloneNode(true));
+      return window.__ORX.extractTurns();
+    });
+    expect(repeated).toHaveLength(3);
+    expect(repeated[2]).toEqual(repeated[0]);
   });
 
   test('extracted JSON parses through the real ingest + search pipeline', async ({

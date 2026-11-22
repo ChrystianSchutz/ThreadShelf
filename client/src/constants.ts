@@ -9,6 +9,8 @@ export const PROVIDERS: Readonly<Record<string, Provider>> = {
   claude: { label: 'Claude', short: 'Claude', color: 'var(--p-claude)' },
   'lm-studio': { label: 'LM Studio', short: 'LM Studio', color: 'var(--p-lmstudio)' },
   grok: { label: 'Grok', short: 'Grok', color: 'var(--p-grok)' },
+  codex: { label: 'Codex', short: 'Codex', color: 'var(--p-openai)' },
+  'claude-code': { label: 'Claude Code', short: 'Claude Code', color: 'var(--p-claude)' },
   threadshelf: {
     label: 'ThreadShelf',
     short: 'ThreadShelf',

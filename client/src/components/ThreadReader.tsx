@@ -20,6 +20,7 @@ import {
 import { toast, confirmDialog } from '../toast';
 import { api } from '../api';
 import { Markdown } from './Markdown';
+import { PassageButton } from './ArchiveTools';
 import { ThreadContinuation } from './ThreadContinuation';
 
 const THREADSHELF_CHAT_PREFIX = 'threadshelf://chat/';
@@ -495,6 +496,10 @@ export function ThreadReader({
                       ) : (
                         <CopyBtn text={text} />
                       )}
+                      <PassageButton
+                        location={{ sourceFile, collection, conversationKey, matchIdx: i }}
+                        text={text}
+                      />
                       {onSimilar && (
                         <button
                           className="copy-turn"
@@ -518,6 +523,17 @@ export function ThreadReader({
                         text
                       )}
                     </div>
+                    {turn.archiveAssets?.map((id) => (
+                      <a
+                        className="btn"
+                        key={id}
+                        href={'/api/archive/attachments/' + encodeURIComponent(id)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open {id.split('.').pop()?.toUpperCase()} attachment
+                      </a>
+                    ))}
                     {isLong && (
                       <button className="show-more" onClick={() => toggleExpand(i)}>
                         {isLongOpen ? 'Show less' : 'Show more'}

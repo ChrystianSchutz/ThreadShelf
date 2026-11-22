@@ -1,4 +1,6 @@
 import { readdir, readFile } from 'fs/promises';
+import { readExportZip } from './archive-zip.js';
+import { decodeTranscript } from './agent-transcript.js';
 import { join, relative, resolve } from 'path';
 import { parseConversationGroups, detectProvider } from './parser.js';
 import { replaceImportedFiles, type ImportedFile } from './store.js';
@@ -25,8 +27,7 @@ const SKIP_FILES = new Set(
 export const isExportFileName = (name: string): boolean => {
   const lowerName = name.toLowerCase();
   if (SKIP_FILES.has(lowerName)) return false;
-  if (!lowerName.endsWith('.json') && /^file[-_]/.test(lowerName)) return false;
-  return lowerName.endsWith('.json') || !name.includes('.');
+  return /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName));
 };
 
 const isPotentialExportFile = (entry: { name: string; isFile: () => boolean }): boolean => {
@@ -45,7 +46,7 @@ const collectExportEntries = async (folderPath: string): Promise<DirEntry[]> => 
     const dirEntries = await readdir(currentDir, { withFileTypes: true });
     for (const entry of dirEntries) {
       const fullPath = join(currentDir, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.isDirectory() && entry.name !== '.assets') {
         await walk(fullPath);
       } else if (isPotentialExportFile(entry)) {
         entries.push({
@@ -170,6 +171,7 @@ const ingestFilesInternal = async (
   let totalConversations = 0;
   const ingestedFiles: string[] = [];
   const stagedFiles: ImportedFile[] = [];
+  const ignoredEntries: string[] = [];
   const skippedFiles: string[] = [];
   const providers: Record<string, number> = {};
   const startTime = Date.now();
@@ -199,23 +201,20 @@ const ingestFilesInternal = async (
         providers,
       });
 
-      const raw = await readFile(filePath, 'utf-8');
-      opts.signal?.throwIfAborted();
-
-      // Parse once, use for both detection and extraction
-      let jsonData: unknown;
-      try {
-        jsonData = JSON.parse(raw);
-      } catch {
-        errors.push(`${filePath}: Invalid JSON`);
-        processedFiles++;
-        continue;
+      let parsed: ReturnType<typeof parseConversationGroups>;
+      let provider: ReturnType<typeof detectProvider>;
+      if (filePath.toLowerCase().endsWith('.zip')) {
+        const zip = await readExportZip(filePath, opts.signal);
+        provider = zip.provider;
+        parsed = { conversations: zip.conversations };
+        for (const name of zip.skipped) ignoredEntries.push(name);
+      } else {
+        const json = decodeTranscript(await readFile(filePath, 'utf8'));
+        parsed = parseConversationGroups(json);
+        provider = detectProvider(json);
       }
-
-      const provider = detectProvider(jsonData);
+      opts.signal?.throwIfAborted();
       providers[provider] = (providers[provider] || 0) + 1;
-
-      const parsed = parseConversationGroups(jsonData as string | object);
 
       if (parsed.error) {
         errors.push(`${filePath}: ${parsed.error}`);
@@ -323,6 +322,7 @@ const ingestFilesInternal = async (
   }
 
   return {
+    ...(ignoredEntries.length ? { ignoredEntries } : {}),
     conversations: replacementSkipped ? 0 : totalConversations,
     ingested: totalChunks,
     totalTokens,

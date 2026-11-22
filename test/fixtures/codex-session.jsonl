@@ -1,0 +1,3 @@
+{"type":"session_meta","payload":{"id":"sample-session"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Find the sample parser."}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The sample parser is local."}]}}

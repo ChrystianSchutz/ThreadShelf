@@ -128,8 +128,7 @@ export const splitHighlightedText = (text: string, query: string): string[] => {
 export const isPotentialExport = (path: string): boolean => {
   if (!path || SKIP.test(path)) return false;
   const name = path.replace(/\\/g, '/').split('/').pop() ?? '';
-  if (!name.toLowerCase().endsWith('.json') && /^file[-_]/i.test(name)) return false;
-  return name.toLowerCase().endsWith('.json') || !name.includes('.');
+  return /\.(?:jsonl?|zip)$/i.test(name) || (!name.includes('.') && !/^file[-_]/i.test(name));
 };
 
 /**

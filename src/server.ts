@@ -2,6 +2,7 @@ import './env.js';
 import express from 'express';
 import apiRouter from './routes/index.js';
 import { requireLocalOrigin } from './routes/local-origin.js';
+import { requireLoopback } from './routes/loopback.js';
 import { createLocalApiRouter } from './routes/local-api.js';
 import { startLocalApiNetworkListener } from './local-api-network.js';
 import { dataDir, packagePath } from './paths.js';
@@ -12,6 +13,12 @@ const app = express();
 // Mounted ahead of the app-wide body parser: inference requests carry whole
 // conversations (and base64 images), so /v1 parses JSON with its own limit.
 app.use('/v1', createLocalApiRouter('local'));
+app.post(
+  '/api/archive/backup',
+  requireLocalOrigin,
+  requireLoopback,
+  express.json({ limit: '16mb' }),
+);
 app.use(express.json({ limit: '512kb' }));
 
 // Package assets resolve against the installed module, never process.cwd():

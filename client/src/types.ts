@@ -122,6 +122,7 @@ export interface ArchiveInsights {
 }
 
 export interface ThreadTurn {
+  readonly archiveAssets?: readonly string[];
   readonly user?: string;
   readonly thinking?: string;
   readonly ai?: string;
@@ -164,6 +165,7 @@ export interface IngestProgress {
 }
 
 export interface IngestResultSummary {
+  readonly ignoredEntries?: readonly string[];
   readonly replacementSkipped?: boolean;
   readonly skippedFiles?: readonly string[];
   readonly conversations?: number;
