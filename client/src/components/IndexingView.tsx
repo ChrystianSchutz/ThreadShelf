@@ -5,6 +5,7 @@ import { api } from '../api';
 import { collLabel, fmtTime, isPotentialExport } from '../utils';
 import { NewCollectionModal } from './NewCollectionModal';
 import { CaptureBookmark } from './CaptureBookmark';
+import { AgentSourcesPanel } from './AgentSourcesPanel';
 
 function formatProgressStep(event: IngestStreamEvent): string {
   const total = event.totalFiles || 1;
@@ -295,6 +296,7 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         </span>
       </div>
 
+      <AgentSourcesPanel onRefresh={onRefresh} />
       <details className="panel" style={{ marginBottom: 16 }}>
         <summary
           style={{ cursor: 'pointer', padding: '12px 14px', fontWeight: 500, listStyle: 'revert' }}

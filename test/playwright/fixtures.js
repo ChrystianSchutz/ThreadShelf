@@ -34,6 +34,9 @@ export const test = base.extend({
           GENERATION_CONFIG_PATH: join(tempRoot, 'generation.json'),
           MASTER_PROMPTS_PATH: join(tempRoot, 'master-prompts.json'),
           OBSIDIAN_CONFIG_PATH: join(tempRoot, 'obsidian.json'),
+          THREADSHELF_AGENT_SOURCES_DIR: join(tempRoot, 'agent-sources'),
+          CODEX_HOME: join(tempRoot, 'codex-home'),
+          CLAUDE_CONFIG_DIR: join(tempRoot, 'claude-home'),
           THREADSHELF_DISABLE_DEFAULT_MODEL_PATHS: '1',
           THREADSHELF_TOOLS_PATH: join(tempRoot, 'tools'),
           // Model downloads must never reach the developer's real model folder.

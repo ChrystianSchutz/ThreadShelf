@@ -113,6 +113,7 @@ export interface IngestResult {
 }
 
 export interface IngestOptions {
+  readonly expectedProvider?: 'codex' | 'claude-code';
   readonly clearFirst?: boolean;
   readonly onProgress?: (data: ProgressEvent) => void;
   readonly signal?: AbortSignal;
@@ -222,7 +223,7 @@ const ingestFilesInternal = async (
         continue;
       }
 
-      if (parsed.conversations.length === 0) {
+      if (parsed.conversations.length === 0 || (opts.expectedProvider && provider !== opts.expectedProvider)) {
         skippedFiles.push(filePath);
         processedFiles++;
         continue;

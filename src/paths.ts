@@ -89,6 +89,7 @@ const LAYOUT = {
   generationConfig: { repo: ['.threadshelf', 'generation.json'], user: ['generation.json'] },
   masterPrompts: { repo: ['.threadshelf', 'master-prompts.json'], user: ['master-prompts.json'] },
   obsidianConfig: { repo: ['.threadshelf', 'obsidian.json'], user: ['obsidian.json'] },
+  agentSources: { repo: ['.threadshelf', 'agent-sources'], user: ['agent-sources'] },
   generationErrorLog: {
     repo: ['.threadshelf', 'generation-errors.log'],
     user: ['generation-errors.log'],

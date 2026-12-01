@@ -6,6 +6,10 @@ Drop an official ChatGPT or Claude ZIP on **Add data**, including ChatGPT export
 
 Choose a folder of Codex or Claude Code JSONL sessions to index user prompts and assistant text. The folder watcher supports JSONL. Codex stores sessions under `~/.codex/sessions` and Claude Code under `~/.claude/projects`. Tool arguments and tool results are excluded. These parsers follow undocumented transcript formats tested against the repository's synthetic fixtures.
 
+In **Add data → Connect Codex or Claude Code sessions**, choose **Preview sessions** to count readable conversations. Import into the dedicated `codex` or `claude_code` collection. The preview reads local transcripts without indexing them. ThreadShelf uses `CODEX_HOME` and `CLAUDE_CONFIG_DIR` when you have configured a different home for either agent. Hidden directories, subagent transcripts and tool-result directories are skipped.
+
+Select **Keep this collection updated** before importing to pick up new sessions and appended turns while the HTTP server is running. On restart, ThreadShelf catches up with new and changed files in the folder you connected. **Stop automatic updates** disconnects the folder and keeps the conversations already archived.
+
 For OpenRouter, open **Add data → Set up one-click capture**. Drag the link to the bookmarks bar, open a chat and click **Save to ThreadShelf**. Keep the local server running on the same origin. Allow its popup. The bookmark reads the conversation rendered by OpenRouter and saves it to the local OpenRouter collection. Check that earlier messages have loaded when saving long threads.
 
 ## Use past work

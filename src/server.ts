@@ -7,6 +7,7 @@ import { createLocalApiRouter } from './routes/local-api.js';
 import { startLocalApiNetworkListener } from './local-api-network.js';
 import { dataDir, packagePath } from './paths.js';
 import { startIndexRecovery } from './store.js';
+import { agentSources } from './agent-sources.js';
 import { spaFallback } from './spa-fallback.js';
 
 const app = express();
@@ -58,6 +59,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 
 app.listen(PORT, HOST, () => {
   startIndexRecovery();
+  for (const source of Object.values(agentSources)) void source.restore();
   void startLocalApiNetworkListener(PORT);
   console.log(`Server: http://localhost:${PORT}`);
   console.log('Data directory:', dataDir());

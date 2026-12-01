@@ -609,3 +609,13 @@ export interface VaultApproval {
   readonly files: readonly string[];
   readonly expiresAt: string;
 }
+export interface AgentSourceStatus {
+  id: 'codex' | 'claude-code';
+  folder: string;
+  available: boolean;
+  watching: boolean;
+  enabled: boolean;
+  busy: boolean;
+  message: string;
+  collection: string;
+}
