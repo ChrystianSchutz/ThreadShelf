@@ -59,7 +59,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 
 app.listen(PORT, HOST, () => {
   startIndexRecovery();
-  for (const source of Object.values(agentSources)) void source.restore();
+  for (const source of Object.values(agentSources)) source.monitor();
   void startLocalApiNetworkListener(PORT);
   console.log(`Server: http://localhost:${PORT}`);
   console.log('Data directory:', dataDir());

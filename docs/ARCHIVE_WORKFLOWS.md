@@ -10,6 +10,8 @@ In **Add data → Connect Codex or Claude Code sessions**, choose **Preview sess
 
 Select **Keep this collection updated** before importing to pick up new sessions and appended turns while the HTTP server is running. On restart, ThreadShelf catches up with new and changed files in the folder you connected. **Stop automatic updates** disconnects the folder and keeps the conversations already archived.
 
+If two servers share a library, one watches the source and the other can take over when it exits. Stop automatic updates and let any running import finish before deleting, clearing, or replacing the source collection.
+
 For OpenRouter, open **Add data → Set up one-click capture**. Drag the link to the bookmarks bar, open a chat and click **Save to ThreadShelf**. Keep the local server running on the same origin. Allow its popup. The bookmark reads the conversation rendered by OpenRouter and saves it to the local OpenRouter collection. Check that earlier messages have loaded when saving long threads.
 
 ## Use past work

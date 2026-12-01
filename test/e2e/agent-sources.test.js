@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, writeFile, appendFile, stat, rm } from 'node:fs/promise
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { startApiServer } from './helpers.js';
 
 it(
@@ -36,6 +38,7 @@ it(
       COLLECTIONS_PATH: join(root, 'collections.json'),
     };
     let server;
+    let standby;
     const start = () => startApiServer({ env, portBase: 27000 });
     const request = async (path, body) => {
       const res = await fetch(
@@ -76,6 +79,7 @@ it(
       await mkdir(join(pdir, 'subagents'));
       await writeFile(join(pdir, 'subagents', 'worker.jsonl'), claudeMessage);
       server = await start();
+      standby = await startApiServer({ env, portBase: 29000 });
       assert.ok((await request('agent-sources')).every((s) => s.available && !s.enabled));
       for (const id of ['codex', 'claude-code'])
         assert.deepEqual(await request('agent-sources/' + id + '/preview', {}), {
@@ -89,6 +93,42 @@ it(
       await assert.rejects(stat(join(config, 'claude-code.json')), { code: 'ENOENT' });
       await request('agent-sources/codex/connect', { watch: true });
       await waitForTitleTurns('codex', 1);
+      const state = async (ctx) =>
+        (await fetch(ctx.baseUrl + '/api/agent-sources').then((r) => r.json())).find(
+          (s) => s.id === 'codex',
+        );
+      assert.equal((await state(server)).watching, true);
+      for (let n = 0; n < 40 && !(await state(standby)).enabled; n++) await delay(250);
+      assert.equal((await state(standby)).watching, false);
+      assert.equal((await state(standby)).enabled, true);
+      for (const [route, method] of [
+        ['collections/codex/clear', 'POST'],
+        ['collections/codex', 'DELETE'],
+      ]) {
+        const res = await fetch(standby.baseUrl + '/api/' + route, { method });
+        assert.equal(res.status, 409);
+        assert.match((await res.json()).error, /source is in use/);
+      }
+      const replace = await fetch(standby.baseUrl + '/api/ingest-progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: cdir, collection: 'codex', clearFirst: true }),
+      });
+      const result = JSON.parse((await replace.text()).trim().split('\n').at(-1)).result;
+      assert.ok(result.errors.some((e) => e.includes('source is in use')));
+      assert.equal(result.replacementSkipped, true);
+      assert.equal(result.conversations, 0);
+      assert.match(result.replacementBlocked, /Stop its automatic updates/);
+      await assert.rejects(
+        promisify(execFile)(
+          process.execPath,
+          ['--import', 'tsx', 'src/ingest-cli.ts', cdir, 'codex', '--', '--clear'],
+          {
+            env: { ...process.env, ...env },
+          },
+        ),
+        (e) => e.code === 2 && /source is in use/.test(e.stdout),
+      );
       await appendFile(session, codexMessage('Added while watching.'));
       await waitForTitleTurns('codex', 2);
       const later = join(cdir, 'new-day');
@@ -103,9 +143,17 @@ it(
       await server.stop();
       server = undefined;
       await appendFile(session, codexMessage('Added offline.'));
-      server = await start();
+      server = standby;
+      standby = undefined;
       await waitForTitleTurns('codex', 3);
-      await request('agent-sources/codex/stop', {});
+      assert.equal((await state(server)).watching, true);
+      standby = await startApiServer({ env, portBase: 27000 });
+      const stopped = await fetch(standby.baseUrl + '/api/agent-sources/codex/stop', {
+        method: 'POST',
+      });
+      assert.equal(stopped.status, 200);
+      for (let n = 0; n < 40 && (await state(server)).watching; n++) await delay(250);
+      assert.equal((await state(server)).watching, false);
       await assert.rejects(stat(join(config, 'codex.json')), { code: 'ENOENT' });
       await appendFile(session, codexMessage('After disconnect.'));
       await server.stop();
@@ -113,8 +161,13 @@ it(
       server = await start();
       assert.ok((await request('agent-sources')).every((s) => !s.enabled && !s.watching));
       await waitForTitleTurns('codex', 3);
+      assert.equal(
+        (await fetch(server.baseUrl + '/api/collections/codex', { method: 'DELETE' })).status,
+        200,
+      );
     } finally {
       await server?.stop();
+      await standby?.stop();
       await rm(root, { recursive: true, force: true });
     }
   },

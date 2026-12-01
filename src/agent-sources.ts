@@ -6,19 +6,14 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { agentProvider, decodeTranscript } from './agent-transcript.js';
 import { ingestFiles } from './ingest.js';
 import { parseConversationGroups } from './parser.js';
-import { dataPath } from './paths.js';
+import { configPath, claimAgentSource, type AgentSourceId } from './agent-source-lease.js';
 import { createChangeBatcher, type ChangeBatcher } from './watch.js';
-
-export const agentSourceIds = ['codex', 'claude-code'] as const;
-export type AgentSourceId = (typeof agentSourceIds)[number];
+export { agentSourceIds, type AgentSourceId } from './agent-source-lease.js';
 
 const sourceFolder = (id: AgentSourceId) =>
   id === 'codex'
     ? resolve(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions')
     : resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
-
-const configPath = (id: AgentSourceId) =>
-  join(process.env.THREADSHELF_AGENT_SOURCES_DIR || dataPath('agentSources'), id + '.json');
 
 const excluded = (name: string) =>
   name.startsWith('.') || name === 'subagents' || name === 'tool-results';
@@ -83,6 +78,7 @@ interface Job {
   readonly stamps: Map<string, string>;
   readonly token: string;
   watching: boolean;
+  release?: () => Promise<void>;
   watcher?: FSWatcher;
   batcher?: ChangeBatcher;
   work: Promise<void>;
@@ -203,25 +199,30 @@ export class AgentSource {
   }
 
   private async begin(root: string, watching: boolean, restored?: Subscription) {
-    let stamps: Record<string, string> = {};
-    if (restored) {
-      try {
-        const checkpoint = JSON.parse(await readFile(configPath(this.id) + '.checkpoint', 'utf8'));
-        if (checkpoint?.token === restored.token) stamps = checkpoint.stamps ?? {};
-      } catch {
-        /* Missing or incomplete progress can be rebuilt from the source. */
-      }
-    }
     const job: Job = {
       root,
       watching,
       token: restored?.token ?? randomUUID(),
       abort: new AbortController(),
-      stamps: new Map(Object.entries(stamps)),
+      stamps: new Map(),
       work: Promise.resolve(),
     };
+    job.release = await claimAgentSource(this.id, watching ? 'watch' : 'import');
     this.job = job;
     try {
+      if (restored) {
+        try {
+          const checkpoint = JSON.parse(
+            await readFile(configPath(this.id) + '.checkpoint', 'utf8'),
+          );
+          if (checkpoint?.token === restored.token)
+            for (const [file, stamp] of Object.entries(checkpoint.stamps)) {
+              if (typeof stamp === 'string') job.stamps.set(file, stamp);
+            }
+        } catch {
+          /* Missing or incomplete progress can be rebuilt from the source. */
+        }
+      }
       if (watching) {
         job.batcher = createChangeBatcher({
           debounceMs: 1000,
@@ -242,11 +243,36 @@ export class AgentSource {
         this.enabled = true;
       }
       // Listen first, then reconcile files created while the server was offline.
-      void this.enqueue(job);
+      this.enqueue(job);
+      if (!watching)
+        job.work = job.work
+          .then(() => this.releaseJob(job))
+          .catch(() => {
+            this.message = 'Could not release the session import. Stop the import and retry.';
+          });
     } catch (e) {
       await this.endJob();
       throw e;
     }
+  }
+
+  private async releaseJob(job: Job) {
+    if (job.release) {
+      await job.release();
+      job.release = undefined;
+    }
+  }
+
+  // Follow consent in the shared library even if the other server connects after we start.
+  monitor() {
+    const tick = async () => {
+      try {
+        await this.restore();
+      } finally {
+        setTimeout(() => void tick(), 2500).unref();
+      }
+    };
+    void tick();
   }
 
   private async endJob() {
@@ -256,20 +282,36 @@ export class AgentSource {
     job.batcher?.close();
     job.abort.abort();
     await job.work;
+    await this.releaseJob(job);
     this.job = undefined;
   }
 
-  restore() {
+  private restore() {
     return this.exclusive(async () => {
       try {
-        const saved: Subscription = JSON.parse(await readFile(configPath(this.id), 'utf8'));
+        const saved = await readFile(configPath(this.id), 'utf8').then(
+          (text) => JSON.parse(text) as Subscription,
+          (e) => {
+            if (missing(e)) return undefined;
+            throw e;
+          },
+        );
+        if (!saved) {
+          if (this.job?.watching) await this.endJob();
+          this.enabled = false;
+          return;
+        }
         this.enabled = true;
+        if (this.job?.watcher && this.job.token === saved.token) return;
+        await this.endJob();
         const root = await sourceRoot(this.id);
         if (saved.root !== root || !saved.token) throw new Error('Source changed');
         await this.begin(root, true, saved);
       } catch (e) {
-        if (this.enabled || !missing(e))
-          this.message = 'Automatic updates could not resume. Reconnect the source.';
+        this.message =
+          (e as { status?: number }).status === 409
+            ? 'Another ThreadShelf server is updating this source.'
+            : 'Automatic updates could not resume. Reconnect the source.';
       }
     });
   }

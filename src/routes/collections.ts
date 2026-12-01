@@ -63,6 +63,8 @@ router.post('/api/collections/:name/clear', async (req, res) => {
     await ensureCollectionExists(name);
     res.json({ ok: true, collection: name });
   } catch (e) {
+    if ((e as { status?: number }).status === 409)
+      return res.status(409).json({ error: (e as Error).message });
     console.error('[/api/collections/:name/clear]', e);
     res.status(500).json({ error: (e as Error).message });
   }
@@ -82,6 +84,8 @@ router.delete('/api/collections/:name', async (req, res) => {
     await deleteCollectionFull(name, uploadsDir);
     res.json({ ok: true, collection: name });
   } catch (e) {
+    if ((e as { status?: number }).status === 409)
+      return res.status(409).json({ error: (e as Error).message });
     console.error('[/api/collections/:name DELETE]', e);
     res.status(500).json({ error: (e as Error).message });
   }

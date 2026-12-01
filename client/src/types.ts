@@ -167,6 +167,7 @@ export interface IngestProgress {
 export interface IngestResultSummary {
   readonly ignoredEntries?: readonly string[];
   readonly replacementSkipped?: boolean;
+  readonly replacementBlocked?: string;
   readonly skippedFiles?: readonly string[];
   readonly conversations?: number;
   readonly ingested?: number;

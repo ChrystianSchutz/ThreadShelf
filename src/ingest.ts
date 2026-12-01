@@ -27,7 +27,9 @@ const SKIP_FILES = new Set(
 export const isExportFileName = (name: string): boolean => {
   const lowerName = name.toLowerCase();
   if (SKIP_FILES.has(lowerName)) return false;
-  return /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName));
+  return (
+    /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName))
+  );
 };
 
 const isPotentialExportFile = (entry: { name: string; isFile: () => boolean }): boolean => {
@@ -108,6 +110,7 @@ export interface IngestResult {
   readonly errors: string[];
   readonly skippedFiles?: readonly string[];
   readonly replacementSkipped?: boolean;
+  readonly replacementBlocked?: string;
   readonly providers: Record<string, number>;
   readonly elapsedMs: number;
 }
@@ -223,7 +226,10 @@ const ingestFilesInternal = async (
         continue;
       }
 
-      if (parsed.conversations.length === 0 || (opts.expectedProvider && provider !== opts.expectedProvider)) {
+      if (
+        parsed.conversations.length === 0 ||
+        (opts.expectedProvider && provider !== opts.expectedProvider)
+      ) {
         skippedFiles.push(filePath);
         processedFiles++;
         continue;
@@ -292,7 +298,8 @@ const ingestFilesInternal = async (
     });
   }
 
-  const replacementSkipped =
+  let replacementBlocked: string | undefined;
+  let replacementSkipped =
     clearFirst && (errors.length > 0 || skippedFiles.length > 0 || stagedFiles.length === 0);
   if (clearFirst && !replacementSkipped) {
     try {
@@ -318,6 +325,10 @@ const ingestFilesInternal = async (
       ingestedFiles.push(...stagedFiles.map((file) => file.sourceFile));
     } catch (error) {
       if (opts.signal?.aborted) throw opts.signal.reason;
+      if ((error as { status?: number }).status === 409) {
+        replacementSkipped = true;
+        replacementBlocked = (error as Error).message;
+      }
       errors.push(`Collection replacement: ${(error as Error).message}`);
     }
   }
@@ -331,6 +342,7 @@ const ingestFilesInternal = async (
     errors,
     ...(skippedFiles.length ? { skippedFiles } : {}),
     ...(replacementSkipped ? { replacementSkipped: true } : {}),
+    ...(replacementBlocked ? { replacementBlocked } : {}),
     providers,
     elapsedMs: Date.now() - startTime,
   };
