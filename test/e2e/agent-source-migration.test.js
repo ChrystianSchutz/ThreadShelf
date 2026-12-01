@@ -6,6 +6,7 @@ import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { dataPath } from '../../src/paths.ts';
 import { startApiServer } from './helpers.js';
 
 const exec = promisify(execFile);
@@ -24,16 +25,19 @@ async function waitForPassage(base, query) {
   const url = new URL('/api/search', base);
   url.search = new URLSearchParams({ collection: 'codex', q: query, keywordBoost: '1' });
   const deadline = Date.now() + 60_000;
+  let lastSearch;
   while (Date.now() < deadline) {
     const res = await fetch(url);
     if (res.ok) {
       const { results } = await res.json();
+      lastSearch = results.map((item) => item.document);
       const hit = results.find((result) => result.document.includes(query));
       if (hit) return hit.metadata;
     }
     await delay(250);
   }
-  assert.fail('Timed out waiting for indexed passage: ' + query);
+  const status = await (await fetch(base + '/api/agent-sources')).json();
+  assert.fail(JSON.stringify({ query, lastSearch, status }));
 }
 
 it('keeps a bookmarked agent conversation searchable across backup, restore and reimport', async () => {
@@ -43,7 +47,11 @@ it('keeps a bookmarked agent conversation searchable across backup, restore and 
   const file = join(sessions, 'example.jsonl');
   const archive = join(root, 'library.gz');
   const restored = join(root, 'restored');
-  const env = { CODEX_HOME: home, CLAUDE_CONFIG_DIR: join(root, 'claude-home') };
+  const env = {
+    CODEX_HOME: home,
+    CLAUDE_CONFIG_DIR: join(root, 'claude-home'),
+    THREADSHELF_MODEL_CACHE: process.env.THREADSHELF_MODEL_CACHE || dataPath('modelCache'),
+  };
   let server;
   try {
     await mkdir(sessions, { recursive: true });
