@@ -17,6 +17,7 @@ const require = createRequire(import.meta.url);
 const pkg = require('../package.json');
 
 const SUBCOMMANDS = {
+  backup: '../dist/src/backup-cli.js',
   parse: '../dist/src/cli.js',
   restore: '../dist/src/restore-cli.js',
   ingest: '../dist/src/ingest-cli.js',
@@ -47,6 +48,7 @@ Usage:
   npx threadshelf ingest <folder> [...]   Ingest a folder of exports
   npx threadshelf parse <file> [...]      Parse one export to normalized JSON
   npx threadshelf restore <file> <dir>    Restore a library backup into a new directory
+  npx threadshelf backup verify <file>    Verify a library backup and report its contents
   npx threadshelf mcp                     Start the MCP stdio server
                                           (npx threadshelf-mcp is equivalent)
 

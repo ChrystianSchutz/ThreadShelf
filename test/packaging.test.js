@@ -56,6 +56,7 @@ describe('bundled CLIs', () => {
     const cli = await readFile(join(root, 'bin', 'threadshelf.js'), 'utf8');
     for (const [subcommand, entry] of [
       ['parse', 'dist/src/cli.js'],
+      ['backup', 'dist/src/backup-cli.js'],
       ['ingest', 'dist/src/ingest-cli.js'],
       ['search', 'dist/src/search-cli.js'],
     ]) {
@@ -83,7 +84,7 @@ describe('bundled CLIs', () => {
     // suite below, which skips when dist/ is absent.
     const pkg = await readPackageJson();
     assert.ok(pkg.files.includes('dist/'));
-    for (const source of ['cli.ts', 'ingest-cli.ts', 'search-cli.ts']) {
+    for (const source of ['cli.ts', 'ingest-cli.ts', 'search-cli.ts', 'backup-cli.ts']) {
       assert.ok(existsSync(join(root, 'src', source)), `src/${source} is missing`);
     }
   });

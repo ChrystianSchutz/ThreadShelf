@@ -10,7 +10,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -161,6 +161,25 @@ const verify = async (workspace) => {
 
     const collections = await get(`${baseUrl}/api/collections`);
     check('API responds', collections.status === 200, collections.body.slice(0, 80));
+    const backup = await fetch(`${baseUrl}/api/archive/backup`, { method: 'POST' });
+    if (!backup.ok) throw new Error('Backup download failed with HTTP ' + backup.status);
+    const file = join(workspace, 'library.json.gz');
+    await writeFile(file, Buffer.from(await backup.arrayBuffer()));
+    const verification = spawnSync(
+      process.execPath,
+      [join(packageDir, 'bin', 'threadshelf.js'), 'backup', 'verify', file],
+      {
+        cwd: cwdDir,
+        encoding: 'utf8',
+        env: { ...process.env, THREADSHELF_DATA_DIR: join(workspace, 'verify-data') },
+      },
+    );
+    check(
+      'installed CLI verifies the downloaded backup',
+      verification.status === 0 && verification.stdout.includes('Conversations: 0'),
+      verification.stderr,
+    );
+    check('verification created no data directory', !existsSync(join(workspace, 'verify-data')));
   } finally {
     await stopChild(child);
   }
@@ -195,7 +214,7 @@ const verify = async (workspace) => {
 
   // Running each of the others with no arguments prints its usage, which also
   // proves the usage text names the npx invocation rather than `npm run`.
-  for (const subcommand of ['parse', 'ingest', 'search', 'restore']) {
+  for (const subcommand of ['parse', 'ingest', 'search', 'restore', 'backup']) {
     const result = spawnSync(bin, [subcommand], {
       cwd: cwdDir,
       encoding: 'utf8',

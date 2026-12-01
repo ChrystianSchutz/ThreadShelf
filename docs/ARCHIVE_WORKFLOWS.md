@@ -26,6 +26,8 @@ Open **Settings → Library backup → Download backup**. Store the downloaded f
 
 On the destination computer, restore into a new directory and run ThreadShelf with that data directory. For a source checkout, use `npx tsx src/restore-cli.ts <file> <new-directory>`.
 
+Check a downloaded copy before moving it with `npx threadshelf backup verify threadshelf-library.json.gz`. The command validates the archive structure, thread and attachment references, and the SHA-256 digest of every attachment. It prints collection, conversation and attachment counts. Verification runs locally, leaves the library untouched and exits with a nonzero status if the check fails.
+
 ```sh
 npx threadshelf restore threadshelf-library.json.gz restored-library
 npx threadshelf --data-dir restored-library
