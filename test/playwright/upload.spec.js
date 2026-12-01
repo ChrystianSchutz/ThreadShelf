@@ -47,7 +47,8 @@ test.describe('Upload + ingest UI flow', () => {
     try {
       await appPage.locator('#indexingNavBtn').click();
       await appPage.locator('#folderFileInput').setInputFiles(subdir);
-      await expect(appPage.locator('#folderChosenLabel')).not.toBeEmpty({ timeout: 5000 });
+      await expect(appPage.locator('#folderChosenLabel')).toHaveText('1 file checked');
+      await expect(appPage.getByText('New · google-ai-studio · 1 conversation')).toBeVisible();
       await appPage.locator('#ingestBtn').click();
       await expect(appPage.locator('#ingestStatus')).toBeVisible({ timeout: 90_000 });
       await expect(appPage.locator('#ingestStatus')).toContainText(/Indexed|done|complet/i, {

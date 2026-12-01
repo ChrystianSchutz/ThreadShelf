@@ -8,6 +8,7 @@ import type {
   CollectionStats,
   ConversationListItem,
   IngestStreamEvent,
+  FilePreview,
   SearchResult,
   ThreadTurn,
   GenerationConfigResponse,
@@ -556,7 +557,19 @@ export const api = {
       collection: string;
       files: string[];
       duplicates: Array<{ sourceFile: string; name: string; canonicalPath: string }>;
+      entries: FilePreview[];
     }>(buildUrl('/api/ingest-preview', { folderPath, collection }), { signal });
+  },
+
+  previewUpload(files: File[], collection: string, signal: AbortSignal) {
+    const body = new FormData();
+    body.append('collectionName', collection);
+    for (const file of files) body.append(file.webkitRelativePath || file.name, file);
+    return request<{ collection: string; entries: FilePreview[] }>('/api/ingest-preview-upload', {
+      method: 'POST',
+      body,
+      signal,
+    });
   },
 
   async ingestUpload(files: File[], collectionName: string, clearFirst: boolean) {

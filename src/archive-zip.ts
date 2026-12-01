@@ -16,9 +16,7 @@ export const assetRoot = () => join(process.env.UPLOADS_DIR || dataPath('uploads
 export const assetId = /^[a-f0-9]{64}\.(?:png|jpe?g|webp|gif|pdf)$/;
 const MB = 1024 * 1024;
 
-async function saveAsset(bytes: Buffer, name: string) {
-  const id =
-    createHash('sha256').update(bytes).digest('hex') + '.' + name.split('.').pop()!.toLowerCase();
+async function saveAsset(bytes: Buffer, id: string) {
   const dir = assetRoot();
   await mkdir(dir, { recursive: true });
   const temp = join(dir, randomUUID() + '.tmp');
@@ -36,7 +34,6 @@ async function saveAsset(bytes: Buffer, name: string) {
   } finally {
     await rm(temp, { force: true });
   }
-  return id;
 }
 
 type Row = Record<string, unknown>;
@@ -78,7 +75,10 @@ function messagesWithFiles(value: unknown): Array<{ message: Row; refs: unknown[
   });
 }
 
-export async function readExportZip(path: string, signal?: AbortSignal) {
+// These validation messages contain only static descriptions safe to show in a preview.
+export class ArchiveZipValidationError extends Error {}
+
+export async function readExportZip(path: string, signal?: AbortSignal, persistAssets = true) {
   const zip = await openPromise(path, { autoClose: false });
   const inputs: Array<{ name: string; items: unknown[] }> = [];
   const lookup = new Map<string, Entry | null>();
@@ -88,7 +88,7 @@ export async function readExportZip(path: string, signal?: AbortSignal) {
   let provider: Provider = 'unknown';
   async function read(entry: Entry, limit: number) {
     if (entry.uncompressedSize > limit || total + entry.uncompressedSize > 512 * MB)
-      throw new Error('ZIP exceeds the archive size limit');
+      throw new ArchiveZipValidationError('ZIP exceeds the archive size limit');
     const stream = await zip.openReadStreamPromise(entry);
     const chunks: Buffer[] = [];
     let size = 0;
@@ -96,15 +96,17 @@ export async function readExportZip(path: string, signal?: AbortSignal) {
       signal?.throwIfAborted();
       size += chunk.length;
       total += chunk.length;
-      if (size > limit || total > 512 * MB) throw new Error('ZIP exceeds the archive size limit');
+      if (size > limit || total > 512 * MB)
+        throw new ArchiveZipValidationError('ZIP exceeds the archive size limit');
       chunks.push(chunk);
     }
     const bytes = Buffer.concat(chunks);
-    if (crc32(bytes) !== entry.crc32) throw new Error('ZIP entry failed its integrity check');
+    if (crc32(bytes) !== entry.crc32)
+      throw new ArchiveZipValidationError('ZIP entry failed its integrity check');
     return bytes;
   }
   try {
-    if (zip.entryCount > 20000) throw new Error('ZIP has too many entries');
+    if (zip.entryCount > 20000) throw new ArchiveZipValidationError('ZIP has too many entries');
     for await (const entry of zip.eachEntry()) {
       signal?.throwIfAborted();
       const name = basename(entry.fileName);
@@ -145,7 +147,7 @@ export async function readExportZip(path: string, signal?: AbortSignal) {
         !['openai', 'anthropic', 'google-ai-studio'].includes(kind) ||
         (provider !== 'unknown' && provider !== kind)
       )
-        throw new Error('Unsupported or mixed conversation ZIP');
+        throw new ArchiveZipValidationError('Unsupported or mixed conversation ZIP');
       provider = kind;
       inputs.push({
         name: entry.fileName,
@@ -169,7 +171,12 @@ export async function readExportZip(path: string, signal?: AbortSignal) {
             if (!entry) continue;
             let id = saved.get(entry);
             if (!id) {
-              id = await saveAsset(await read(entry, 32 * MB), entry.fileName);
+              const bytes = await read(entry, 32 * MB);
+              id =
+                createHash('sha256').update(bytes).digest('hex') +
+                '.' +
+                entry.fileName.split('.').pop()!.toLowerCase();
+              if (persistAssets) await saveAsset(bytes, id);
               saved.set(entry, id);
             }
             ids.add(id);
@@ -182,13 +189,15 @@ export async function readExportZip(path: string, signal?: AbortSignal) {
           const stable = row(item).id ?? row(item).uuid ?? row(item).conversation_id;
           const key =
             typeof stable === 'string' && stable ? c.key : c.key + ':' + input.name + ':' + index;
-          if (keys.has(key)) throw new Error('Duplicate conversation ID in ZIP');
+          if (keys.has(key))
+            throw new ArchiveZipValidationError('Duplicate conversation ID in ZIP');
           keys.add(key);
           conversations.push({ ...c, key });
         }
       }
     }
-    if (!conversations.length) throw new Error('ZIP contains no supported conversations');
+    if (!conversations.length)
+      throw new ArchiveZipValidationError('ZIP contains no supported conversations');
     for (const entry of assets) if (!saved.has(entry)) skipped.push(entry.fileName);
     return { provider, conversations, skipped };
   } finally {

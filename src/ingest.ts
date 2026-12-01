@@ -27,7 +27,9 @@ const SKIP_FILES = new Set(
 export const isExportFileName = (name: string): boolean => {
   const lowerName = name.toLowerCase();
   if (SKIP_FILES.has(lowerName)) return false;
-  return /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName));
+  return (
+    /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName))
+  );
 };
 
 const isPotentialExportFile = (entry: { name: string; isFile: () => boolean }): boolean => {
@@ -39,16 +41,21 @@ const getCanonicalExportKey = (fileName: string): string => {
   return lower.endsWith('.json') ? lower.slice(0, -5) : lower;
 };
 
-const collectExportEntries = async (folderPath: string): Promise<DirEntry[]> => {
+const collectExportEntries = async (
+  folderPath: string,
+  includeSkipped = false,
+  signal?: AbortSignal,
+): Promise<DirEntry[]> => {
   const entries: DirEntry[] = [];
 
   const walk = async (currentDir: string): Promise<void> => {
+    signal?.throwIfAborted();
     const dirEntries = await readdir(currentDir, { withFileTypes: true });
     for (const entry of dirEntries) {
       const fullPath = join(currentDir, entry.name);
       if (entry.isDirectory() && entry.name !== '.assets') {
         await walk(fullPath);
-      } else if (isPotentialExportFile(entry)) {
+      } else if (isPotentialExportFile(entry) || (includeSkipped && entry.isFile())) {
         entries.push({
           name: entry.name,
           relativePath: relative(folderPath, fullPath),
@@ -62,7 +69,7 @@ const collectExportEntries = async (folderPath: string): Promise<DirEntry[]> => 
   return entries;
 };
 
-const chooseExportFiles = (entries: DirEntry[]): string[] => {
+export const chooseExportFiles = (entries: DirEntry[]): string[] => {
   const byKey = new Map<string, DirEntry>();
 
   for (const entry of entries) {
@@ -83,6 +90,41 @@ export const listExportFiles = async (folderPath: string): Promise<string[]> => 
   const entries = await collectExportEntries(resolved);
   return chooseExportFiles(entries);
 };
+
+export async function listPreviewFiles(folderPath: string, signal: AbortSignal) {
+  const entries = await collectExportEntries(resolve(folderPath), true, signal);
+  const files = chooseExportFiles(entries.filter((entry) => isExportFileName(entry.name)));
+  return { entries, files };
+}
+
+// A browser upload has a random temporary filename. Use its intended source
+// name to choose the same decoder for a preview and the subsequent import.
+export async function readImportFile(
+  path: string,
+  sourceName: string,
+  signal?: AbortSignal,
+  persistAssets = true,
+): Promise<{
+  provider: ReturnType<typeof detectProvider>;
+  parsed: ReturnType<typeof parseConversationGroups>;
+  ignoredEntries: string[];
+}> {
+  signal?.throwIfAborted();
+  if (sourceName.toLowerCase().endsWith('.zip')) {
+    const zip = await readExportZip(path, signal, persistAssets);
+    return {
+      provider: zip.provider,
+      parsed: { conversations: zip.conversations },
+      ignoredEntries: zip.skipped,
+    };
+  }
+  const json = decodeTranscript(await readFile(path, { encoding: 'utf8', signal }));
+  return {
+    provider: detectProvider(json),
+    parsed: parseConversationGroups(json),
+    ignoredEntries: [],
+  };
+}
 
 export interface ProgressEvent {
   readonly status: string;
@@ -201,18 +243,12 @@ const ingestFilesInternal = async (
         providers,
       });
 
-      let parsed: ReturnType<typeof parseConversationGroups>;
-      let provider: ReturnType<typeof detectProvider>;
-      if (filePath.toLowerCase().endsWith('.zip')) {
-        const zip = await readExportZip(filePath, opts.signal);
-        provider = zip.provider;
-        parsed = { conversations: zip.conversations };
-        for (const name of zip.skipped) ignoredEntries.push(name);
-      } else {
-        const json = decodeTranscript(await readFile(filePath, 'utf8'));
-        parsed = parseConversationGroups(json);
-        provider = detectProvider(json);
-      }
+      const {
+        parsed,
+        provider,
+        ignoredEntries: ignored,
+      } = await readImportFile(filePath, filePath, opts.signal);
+      for (const name of ignored) ignoredEntries.push(name);
       opts.signal?.throwIfAborted();
       providers[provider] = (providers[provider] || 0) + 1;
 

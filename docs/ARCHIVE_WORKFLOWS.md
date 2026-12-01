@@ -4,6 +4,8 @@
 
 Drop an official ChatGPT or Claude ZIP on **Add data**, including ChatGPT exports split into numbered conversation files. The import lists unrelated ZIP entries it skipped. Google AI Studio Drive ZIPs containing a `Google AI Studio/` folder also support local attachment references. Linked PNG, JPEG, GIF, WebP and PDF files in supported ZIP messages open beside the archived turn. Limits per ZIP are 20,000 entries and 512 MiB of expanded content, with 256 MiB per conversation file and 32 MiB per attachment.
 
+Before indexing, choose or drop files or select **Use path**. The preview parses the exports locally and shows their provider, conversation count and whether each source is new or will be re-indexed in the target collection. Invalid and skipped files include a reason. ZIPs receive the same size and integrity checks as an import. Previewing a selection uses temporary files that are removed after the request. Conversations and attachments are saved only when you start indexing.
+
 Choose a folder of Codex or Claude Code JSONL sessions to index user prompts and assistant text. The folder watcher supports JSONL. Codex stores sessions under `~/.codex/sessions` and Claude Code under `~/.claude/projects`. Tool arguments and tool results are excluded. These parsers follow undocumented transcript formats tested against the repository's synthetic fixtures.
 
 For OpenRouter, open **Add data → Set up one-click capture**. Drag the link to the bookmarks bar, open a chat and click **Save to ThreadShelf**. Keep the local server running on the same origin. Allow its popup. The bookmark reads the conversation rendered by OpenRouter and saves it to the local OpenRouter collection. Check that earlier messages have loaded when saving long threads.

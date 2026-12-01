@@ -197,8 +197,11 @@ export interface StatusMessage {
 
 export interface FilePreview {
   readonly name: string;
-  readonly ok: boolean;
-  readonly note?: string;
+  readonly status: 'new' | 'reindex' | 'skipped' | 'invalid';
+  readonly provider?: string;
+  readonly conversations: number;
+  readonly reason?: string;
+  readonly skippedEntries?: number;
 }
 
 export interface RoleFilters {
