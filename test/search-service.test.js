@@ -19,9 +19,9 @@ describe('cross-collection search ranking', () => {
     );
   });
 
-  it('keeps exact phrase matches boosted after collections are merged', () => {
+  it('favours an exact phrase when semantic distances are close', () => {
     const rows = [
-      result('semantically near result', 0.05),
+      result('semantically near result', 0.46),
       result('A farther EXACT PHRASE match', 0.5),
     ];
     rows.sort(searchResultComparator('exact phrase', true));
@@ -29,6 +29,18 @@ describe('cross-collection search ranking', () => {
       rows.map((row) => row.document),
       ['A farther EXACT PHRASE match', 'semantically near result'],
     );
+  });
+
+  it('keeps a stronger semantic answer ahead of a loosely related phrase mention', () => {
+    const rows = [result('Excerpt: reset the queue', 0.55), result('Restart pending jobs', 0.12)];
+    rows.sort(searchResultComparator('reset the queue', true));
+    assert.strictEqual(rows[0].document, 'Restart pending jobs');
+  });
+
+  it('retains exact-match priority for a technical identifier', () => {
+    const rows = [result('restart failed', 0.05), result('Error E_JOB_42', 0.6)];
+    rows.sort(searchResultComparator('e_job_42', true));
+    assert.strictEqual(rows[0].document, 'Error E_JOB_42');
   });
 
   it('uses distance as the tie-breaker between equally boosted results', () => {

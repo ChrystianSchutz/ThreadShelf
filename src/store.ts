@@ -1146,6 +1146,28 @@ const passesExactFilters = (row: SearchResult, modelFilter: string): boolean =>
   isSearchableDocument(row.document) &&
   (!modelFilter || normalizeModelFilter(row.metadata.model).includes(modelFilter));
 
+/** Used both before a collection is truncated and after collections are merged. */
+export const searchResultComparator = (query: string, keywordBoost: boolean) => {
+  const needle = keywordBoost ? query.trim().toLowerCase() : '';
+  // Filenames, error codes, versions and similar single-token literals can lose
+  // their meaning in an embedding. Keep exact matches first for those queries.
+  const identifier = /^(?=.*[\p{N}_.:/\\-])\S+$/u.test(needle);
+  const distance = (row: SearchResult) => row.distance ?? Number.POSITIVE_INFINITY;
+  return (a: SearchResult, b: SearchResult): number => {
+    if (needle) {
+      const aMatch = a.document.toLowerCase().includes(needle);
+      const bMatch = b.document.toLowerCase().includes(needle);
+      if (aMatch !== bMatch) {
+        if (identifier) return aMatch ? -1 : 1;
+        // An exact prose phrase is evidence of relevance, but can also be a
+        // quotation. Give it a modest discount on cosine distance.
+        return distance(a) * (aMatch ? 0.9 : 1) - distance(b) * (bMatch ? 0.9 : 1);
+      }
+    }
+    return distance(a) - distance(b);
+  };
+};
+
 export const searchCollection = async (
   collection: string,
   query: string,
@@ -1176,17 +1198,7 @@ export const searchCollection = async (
   };
   const rows = await nearest(firstWindow);
 
-  if (keywordBoost && query.trim()) {
-    const q = query.trim().toLowerCase();
-    rows.sort((a, b) => {
-      const aHas = a.document.toLowerCase().includes(q);
-      const bHas = b.document.toLowerCase().includes(q);
-      if (aHas && !bHas) return -1;
-      if (!aHas && bHas) return 1;
-      return (a.distance ?? 0) - (b.distance ?? 0);
-    });
-  }
-
+  if (keywordBoost) rows.sort(searchResultComparator(query, true));
   return rows.slice(0, n);
 };
 

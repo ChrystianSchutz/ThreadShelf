@@ -2,6 +2,7 @@ import {
   searchCollection,
   keywordSearchCollection,
   keywordResultComparator,
+  searchResultComparator,
   type SearchResult,
   type SearchOptions,
 } from '../store.js';
@@ -81,14 +82,4 @@ const keywordSearchAcrossCollections = async (
   return results.slice(0, n);
 };
 
-export const searchResultComparator =
-  (query: string, keywordBoost: boolean) =>
-  (a: SearchResult, b: SearchResult): number => {
-    if (keywordBoost) {
-      const needle = query.trim().toLowerCase();
-      const aHas = needle.length > 0 && a.document.toLowerCase().includes(needle);
-      const bHas = needle.length > 0 && b.document.toLowerCase().includes(needle);
-      if (aHas !== bHas) return aHas ? -1 : 1;
-    }
-    return (a.distance ?? Number.POSITIVE_INFINITY) - (b.distance ?? Number.POSITIVE_INFINITY);
-  };
+export { searchResultComparator };
