@@ -5,6 +5,7 @@ import { api } from '../api';
 import { collLabel, fmtTime, isPotentialExport } from '../utils';
 import { NewCollectionModal } from './NewCollectionModal';
 import { CaptureBookmark } from './CaptureBookmark';
+import { AgentSourcesPanel } from './AgentSourcesPanel';
 
 function formatProgressStep(event: IngestStreamEvent): string {
   const total = event.totalFiles || 1;
@@ -36,6 +37,7 @@ function progressFromEvent(event: IngestStreamEvent): IngestProgress {
 
 function formatCompletedMessage(event: IngestStreamEvent): string {
   const result = event.result;
+  if (result?.replacementBlocked) return result.replacementBlocked;
   if (result?.replacementSkipped && result.errors?.length)
     return 'Nothing was saved. The existing collection was kept. ' + result.errors[0];
   if (result?.replacementSkipped)
@@ -312,6 +314,7 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         </span>
       </div>
 
+      <AgentSourcesPanel onRefresh={onRefresh} />
       <details className="panel" style={{ marginBottom: 16 }}>
         <summary
           style={{ cursor: 'pointer', padding: '12px 14px', fontWeight: 500, listStyle: 'revert' }}

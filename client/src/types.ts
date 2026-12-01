@@ -167,6 +167,7 @@ export interface IngestProgress {
 export interface IngestResultSummary {
   readonly ignoredEntries?: readonly string[];
   readonly replacementSkipped?: boolean;
+  readonly replacementBlocked?: string;
   readonly skippedFiles?: readonly string[];
   readonly conversations?: number;
   readonly ingested?: number;
@@ -611,4 +612,14 @@ export interface VaultApproval {
   readonly model: string;
   readonly files: readonly string[];
   readonly expiresAt: string;
+}
+export interface AgentSourceStatus {
+  id: 'codex' | 'claude-code';
+  folder: string;
+  available: boolean;
+  watching: boolean;
+  enabled: boolean;
+  busy: boolean;
+  message: string;
+  collection: string;
 }

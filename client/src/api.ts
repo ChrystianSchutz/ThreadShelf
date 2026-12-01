@@ -1,4 +1,5 @@
 import type {
+  AgentSourceStatus,
   VaultConfig,
   DetectedNoteFolder,
   VaultNote,
@@ -134,6 +135,18 @@ export const readNdjsonStream = async <T = Record<string, unknown>>(
 };
 
 export const api = {
+  agentSources: () => request<AgentSourceStatus[]>('/api/agent-sources'),
+  previewAgentSource: (id: AgentSourceStatus['id']) =>
+    request<{ files: number; conversations: number; skipped: number }>(
+      '/api/agent-sources/' + id + '/preview',
+      { method: 'POST' },
+    ),
+  updateAgentSource: (id: AgentSourceStatus['id'], action: 'connect' | 'stop', watch: boolean) =>
+    request<AgentSourceStatus>('/api/agent-sources/' + id + '/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ watch }),
+    }),
   vaultConfig(signal?: AbortSignal) {
     return request<VaultConfig>('/api/obsidian/config', { signal });
   },

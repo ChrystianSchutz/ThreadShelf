@@ -399,6 +399,9 @@ async function main(): Promise<void> {
       COLLECTIONS_PATH: join(tempRoot, '.collections.json'),
       MASTER_PROMPTS_PATH: join(tempRoot, 'master-prompts.json'),
       OBSIDIAN_CONFIG_PATH: join(tempRoot, 'obsidian.json'),
+      THREADSHELF_AGENT_SOURCES_DIR: join(tempRoot, 'agent-sources'),
+      CODEX_HOME: join(tempRoot, 'codex-home'),
+      CLAUDE_CONFIG_DIR: join(tempRoot, 'claude-home'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import healthRouter from './health.js';
+import agentSourcesRouter from './agent-sources.js';
 import archiveResearchRouter from './archive-research.js';
 import collectionsRouter from './collections.js';
 import filesRouter from './files.js';
@@ -14,6 +15,7 @@ import obsidianRouter from './obsidian.js';
 const router = Router();
 
 router.use(healthRouter);
+router.use(agentSourcesRouter);
 router.use(archiveResearchRouter);
 router.use(collectionsRouter);
 router.use(filesRouter);

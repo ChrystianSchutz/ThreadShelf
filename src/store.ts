@@ -1,3 +1,4 @@
+import { withAgentCollectionReset } from './agent-source-lease.js';
 import { connect, type Connection, type Table } from '@lancedb/lancedb';
 import { dataPath } from './paths.js';
 import { embed, embedOne } from './embedding.js';
@@ -843,8 +844,9 @@ export const replaceImportedFiles = async (
     readonly requireFullCapture?: boolean;
     readonly plannedSource?: string;
   } = {},
-): Promise<number> =>
-  withCollectionWriteLock(collection, async () => {
+): Promise<number> => {
+  const lock = options.clearFirst ? withCollectionResetLock : withCollectionWriteLock;
+  return lock(collection, async () => {
     if (!imports.length && !options.clearFirst) return 0;
     const resolveSources = async () => {
       // An additive folder import decides which copies must stay independent
@@ -1005,6 +1007,7 @@ export const replaceImportedFiles = async (
       'Archive changed repeatedly while embedding; retry the import',
     );
   });
+};
 
 const acknowledgeIndexLocked = async (
   where: string,
@@ -1645,7 +1648,7 @@ export const listCollections = async (strict = false): Promise<string[]> => {
 // Drop runs under the per-collection write lock so a reset cannot interleave
 // with a concurrent ingest's delete+add on the same collection.
 export const dropCollection = async (name: string): Promise<void> => {
-  return withCollectionWriteLock(name, async () => {
+  return withCollectionResetLock(name, async () => {
     const database = await getDb();
     try {
       await database.dropTable(name);
@@ -1692,6 +1695,9 @@ const isSearchableDocument = (text: string): boolean => {
   if (!isIndexableText(text)) return false;
   return text.trim().length >= 8;
 };
+
+const withCollectionResetLock = <T>(collection: string, fn: () => Promise<T>): Promise<T> =>
+  withAgentCollectionReset(collection, () => withCollectionWriteLock(collection, fn));
 
 const withCollectionWriteLock = async <T>(collection: string, fn: () => Promise<T>): Promise<T> => {
   const previous = collectionWriteLocks.get(collection) ?? Promise.resolve();

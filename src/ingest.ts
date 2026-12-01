@@ -156,11 +156,13 @@ export interface IngestResult {
   readonly errors: string[];
   readonly skippedFiles?: readonly string[];
   readonly replacementSkipped?: boolean;
+  readonly replacementBlocked?: string;
   readonly providers: Record<string, number>;
   readonly elapsedMs: number;
 }
 
 export interface IngestOptions {
+  readonly expectedProvider?: 'codex' | 'claude-code';
   readonly clearFirst?: boolean;
   readonly onProgress?: (data: ProgressEvent) => void;
   readonly signal?: AbortSignal;
@@ -293,7 +295,10 @@ const ingestFilesInternal = async (
         continue;
       }
 
-      if (parsed.conversations.length === 0) {
+      if (
+        parsed.conversations.length === 0 ||
+        (opts.expectedProvider && provider !== opts.expectedProvider)
+      ) {
         skippedFiles.push(filePath);
         processedFiles++;
         continue;
@@ -354,6 +359,7 @@ const ingestFilesInternal = async (
     }
   }
 
+  let replacementBlocked: string | undefined;
   let replacementSkipped =
     clearFirst && (errors.length > 0 || skippedFiles.length > 0 || stagedFiles.length === 0);
   if (clearFirst && !replacementSkipped) {
@@ -380,6 +386,10 @@ const ingestFilesInternal = async (
       ingestedFiles.push(...stagedFiles.map((file) => file.sourceFile));
     } catch (error) {
       if (opts.signal?.aborted) throw opts.signal.reason;
+      if ((error as { status?: number }).status === 409) {
+        replacementSkipped = true;
+        replacementBlocked = (error as Error).message;
+      }
       errors.push(`Collection replacement: ${(error as Error).message}`);
       if (error instanceof AmbiguousRestoredSourceError) replacementSkipped = true;
     }
@@ -394,6 +404,7 @@ const ingestFilesInternal = async (
     errors,
     ...(skippedFiles.length ? { skippedFiles } : {}),
     ...(replacementSkipped ? { replacementSkipped: true } : {}),
+    ...(replacementBlocked ? { replacementBlocked } : {}),
     providers,
     elapsedMs: Date.now() - startTime,
   };

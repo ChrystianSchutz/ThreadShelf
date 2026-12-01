@@ -52,6 +52,7 @@ src/                Server + core logic (TypeScript, ESM, run via tsx)
   model-label.ts    Portable model labels (strip private local filesystem prefixes)
   ingest.ts         Parse -> chunk -> embed -> store pipeline
   watch.ts          Watch-folder mode (fs.watch + debounced re-ingest)
+  agent-sources.ts  Opt-in Codex/Claude source discovery, import and durable subscriptions
   store.ts          LanceDB access
   validation.ts     Turn/types + input validation
   routes/           HTTP routes (health, search, thread, collections, files, ingest, insights)
