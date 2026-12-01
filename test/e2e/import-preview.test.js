@@ -8,6 +8,22 @@ it('previews valid, invalid and already indexed exports without saving files or 
   const ctx = await startApiServer({ portBase: 26900 });
   const fixture = (name) => readFile(join(repoRoot, 'test', 'fixtures', name), 'utf8');
   try {
+    const previewEndpoint = ctx.baseUrl + '/api/ingest-preview';
+    for (const headers of [
+      { 'sec-fetch-site': 'cross-site' },
+      { 'sec-fetch-site': 'same-site' },
+      { 'x-forwarded-for': '192.0.2.1' },
+    ]) {
+      const denied = await fetch(previewEndpoint, { headers });
+      assert.equal(denied.status, 403);
+    }
+    const missing = new URL(previewEndpoint);
+    missing.searchParams.set('folderPath', join(ctx.tempRoot, 'missing-personal-directory'));
+    const missingResponse = await fetch(missing);
+    assert.equal(missingResponse.status, 500);
+    assert.deepEqual(await missingResponse.json(), {
+      error: 'Could not inspect this folder. Check its location and read permissions.',
+    });
     const zip = Buffer.from(await fixture('synthetic-chatgpt.zip.b64'), 'base64');
     const known = await fixture('gemini-polish.json');
     const uploadDir = join(ctx.tempRoot, '.uploads', 'preview');
