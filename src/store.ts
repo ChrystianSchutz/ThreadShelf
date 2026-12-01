@@ -1155,7 +1155,12 @@ export const searchResultComparator = (query: string, keywordBoost: boolean) => 
     !/\s/.test(raw) &&
     (/[\p{N}_.:/\\-]/u.test(raw) || /[a-z][A-Z]/.test(raw) || /^[A-Z]{2,}$/.test(raw));
   const errorMessage = /^(?:[\w.]*?(?:Error|Exception)|[A-Z][A-Z0-9_]{2,}):\s+\S/.test(raw);
-  const literal = symbol || errorMessage;
+  // Diagnostics may start with a verb/tool, followed by a POSIX-style errno
+  // or a log severity marker. Keep ordinary sentences with numbers or periods
+  // on the semantic ranking path.
+  const diagnostic = /(?:^|\s)(?:E[A-Z][A-Z_]{3,}|ERR!)(?=\s|:|$)/.test(raw);
+  const quoted = /^(["'`]).+\1$/s.test(raw);
+  const literal = symbol || errorMessage || diagnostic || quoted;
   const distance = (row: SearchResult) => row.distance ?? Number.POSITIVE_INFINITY;
   return (a: SearchResult, b: SearchResult): number => {
     if (needle) {
