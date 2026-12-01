@@ -35,4 +35,6 @@ npx threadshelf restore threadshelf-library.json.gz restored-library
 npx threadshelf --data-dir restored-library
 ```
 
-Open **Settings → Library backup → Restore on another computer → Restore browser bookmarks** in the restored library. Search vectors rebuild locally. A backup supports up to 512 MiB of uncompressed portable JSON. Importing original source files after migration can create a second copy because restored source identifiers are portable.
+Open **Settings → Library backup → Restore on another computer → Restore browser bookmarks** in the restored library. Search vectors rebuild locally. A backup supports up to 512 MiB of uncompressed portable JSON.
+
+Re-import the original export into the same collection to update the restored threads and keep their links, bookmarks and local continuations. This works with existing version 1 backups. At the original path, ThreadShelf recognizes the path hash. At a new path, the export must match a single restored source by provider, conversation keys and the complete imported turn histories. It may add messages or conversations. Once matched, further updates from that path use a local binding. A different or ambiguous export gets its own source. If several files in one import match by content alone, each keeps its own source and the restored history stays in place. An original path or an existing local binding takes precedence over a content match. Replacing a collection stops on an unresolved match before it changes the library.

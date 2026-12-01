@@ -31,6 +31,14 @@ test('restoring bookmarks in the original browser uses the migrated conversation
       page.evaluate(() => JSON.parse(localStorage.getItem('threadshelf:ui')).state.passages),
     )
     .toEqual([restored]);
+  await page.route('**/api/thread?**', (route) =>
+    route.fulfill({ json: { turns: [{ user: 'New upstream message' }, { ai: 'Saved text' }] } }),
+  );
+  await page.goto(serverContext.baseUrl + '/search/all');
+  await page.locator('.archive-tools summary').click();
+  await page.getByRole('link', { name: 'Saved text' }).click();
+  await expect(page.locator('.turn[data-matched="true"]')).toContainText('Saved text');
+  expect(new URL(page.url()).searchParams.get('passageId')).toBe('saved');
 });
 
 test('asks the local model with real citations, bookmarks a turn and issues an independent web query', async ({

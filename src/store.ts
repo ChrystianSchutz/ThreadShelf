@@ -6,6 +6,9 @@ import { validateTurns } from './validation.js';
 import type { Provider } from './parser.js';
 import { createHash } from 'node:crypto';
 import { portableModelLabel } from './model-label.js';
+import { portableSource } from './archive-source.js';
+import { isDeepStrictEqual } from 'node:util';
+import { existsSync } from 'node:fs';
 
 const DB_PATH = process.env.LANCEDB_PATH || dataPath('lancedb');
 const EMBED_BATCH_SIZE = Math.max(1, Number(process.env.EMBED_BATCH_SIZE) || 25);
@@ -293,6 +296,7 @@ const migrateThreadsSchema = async (tbl: Table): Promise<void> => {
     { name: 'indexAttempts', valueSql: '0.0' },
     { name: 'indexRetryAt', valueSql: '0.0' },
     { name: 'indexError', valueSql: "''" },
+    { name: 'reimportSource', valueSql: "''" },
   ].filter((column) => !schema.fields.some((field) => field.name === column.name));
   if (metadataColumns.length) {
     try {
@@ -340,11 +344,13 @@ const threadRows = (
   provider: string,
   conversations: readonly ThreadConversationInput[],
   indexPending: string,
+  reimportSource = '',
 ): Record<string, unknown>[] => {
   const ingestedAt = new Date().toISOString();
   return conversations.map((conversation, ordinal) => ({
     collection,
     sourceFile,
+    reimportSource,
     conversationKey: conversation.key ?? '',
     title: conversation.title ?? '',
     provider,
@@ -666,24 +672,200 @@ const snapshotFingerprint = (rows: Record<string, unknown>[]): string =>
     .update(JSON.stringify(rows.map((row) => JSON.stringify(row)).sort()))
     .digest('hex');
 
+type BoundImport = ImportedFile & { readonly reimportSource?: string };
+
+export class AmbiguousRestoredSourceError extends Error {
+  constructor() {
+    super(
+      'Multiple restored sources or input files match. Import without replacing the collection to keep existing threads.',
+    );
+  }
+}
+
+// Preview shares these reads with import. Opening a new database or lazily
+// migrating an existing table would mutate the library during a preview.
+async function inspectThreadSources(collection: string) {
+  if (!db && !existsSync(DB_PATH)) return;
+  const table = await openTable(THREADS_TABLE);
+  if (!table) return;
+  const columns = new Set((await table.schema()).fields.map((field) => field.name));
+  const active =
+    `collection = '${escapeSqlString(collection)}'` +
+    (columns.has('indexPending') ? " AND indexPending NOT IN ('delete', 'reset')" : '');
+  return { table, columns, active };
+}
+
+export async function hasRestoredSources(collection: string): Promise<boolean> {
+  const view = await inspectThreadSources(collection);
+  if (!view) return false;
+  const scope = `${view.active} AND sourceFile LIKE 'archive://%'`;
+  return (
+    (await view.table.query().where(scope).select(['sourceFile']).limit(1).toArray()).length > 0
+  );
+}
+
+// Keep the restored URI as the identity of both the archive and its vectors:
+// existing pins can then open the same thread after the physical file moves.
+export const resolveImportedSources = async (
+  collection: string,
+  files: readonly ImportedFile[],
+  clearFirst?: boolean,
+): Promise<readonly BoundImport[]> => {
+  if (!files.length) return files;
+  const view = await inspectThreadSources(collection);
+  if (!view) return files;
+  const { table, columns, active } = view;
+  const metadata = await table
+    .query()
+    .where(`${active} AND sourceFile LIKE 'archive://%'`)
+    .select(
+      ['sourceFile', 'conversationKey', 'provider', 'reimportSource', 'indexPending'].filter(
+        (column) => columns.has(column),
+      ),
+    )
+    .limit(Number.MAX_SAFE_INTEGER)
+    .toArray();
+  if (!metadata.length) return files;
+  const restored = new Map<string, Record<string, unknown>[]>();
+  for (const row of metadata) {
+    const source = String(row.sourceFile);
+    const group = restored.get(source) ?? [];
+    group.push(row);
+    restored.set(source, group);
+  }
+  const names = files.map((file) => `'${escapeSqlString(file.sourceFile)}'`).join(',');
+  const existing = new Set(
+    (
+      await table
+        .query()
+        .where(`${active} AND sourceFile IN (${names})`)
+        .select(['sourceFile'])
+        .limit(Number.MAX_SAFE_INTEGER)
+        .toArray()
+    ).map((row) => row.sourceFile),
+  );
+
+  const candidates: { file: ImportedFile; binding: string; matches: string[]; priority: number }[] =
+    [];
+  // The original path outranks a later local binding, and both outrank content.
+  // Keep the strongest claims for every source before choosing any winner.
+  const claims = new Map<string, { priority: number; count: number }>();
+  for (const file of files) {
+    const binding = portableSource(file.sourceFile);
+    if (existing.has(file.sourceFile) || file.sourceFile === binding) {
+      candidates.push({ file, binding, matches: [], priority: 0 });
+      continue;
+    }
+    const matches = restored.has(binding)
+      ? [binding]
+      : [...restored]
+          .filter(([, rows]) => rows.some((row) => row.reimportSource === binding))
+          .map(([source]) => source);
+    const priority = restored.has(binding) ? 3 : matches.length ? 2 : 1;
+    if (!matches.length) {
+      const byKey = new Map(file.conversations.map((c) => [c.key, c]));
+      for (const [source, rows] of restored) {
+        // An imported branch with a local continuation can outlive the export.
+        // Such branches will be preserved by replaceImportedFiles below.
+        const originals = rows.filter(
+          (row) => !/:threadshelf:[a-f0-9]{16}$/.test(String(row.conversationKey)),
+        );
+        if (
+          !originals.length ||
+          rows.some((row) => row.reimportSource || row.indexPending === 'invalid') ||
+          !originals.every(
+            (row) => row.provider === file.provider && byKey.has(String(row.conversationKey)),
+          )
+        )
+          continue;
+        // Many providers have positional or title-based keys. Check the whole
+        // archived imported prefix, including timestamps and attachment IDs.
+        const old = new Map(
+          (
+            await table
+              .query()
+              .where(threadFileFilter(collection, source))
+              .select(['conversationKey', 'turnsJson'])
+              .limit(Number.MAX_SAFE_INTEGER)
+              .toArray()
+          ).map((row) => [row.conversationKey, row]),
+        );
+        if (
+          originals.every((row) => {
+            const archived = old.get(row.conversationKey);
+            const turns = archived && conversationFromRow(archived)?.turns;
+            if (!turns) return false;
+            const imported = validateTurns(turns).filter((t) => !t.createdInThreadShelf);
+            const incoming = byKey.get(String(row.conversationKey))!.turns;
+            return (
+              imported.length > 0 &&
+              imported.length <= incoming.length &&
+              imported.every((turn, i) =>
+                isDeepStrictEqual(turn, JSON.parse(JSON.stringify(incoming[i]))),
+              )
+            );
+          })
+        )
+          matches.push(source);
+      }
+    }
+    candidates.push({ file, binding, matches, priority });
+    for (const source of matches) {
+      const current = claims.get(source);
+      if (!current || priority > current.priority) claims.set(source, { priority, count: 1 });
+      else if (current.priority === priority) current.count++;
+    }
+  }
+
+  return candidates.map(({ file, binding, matches, priority }) => {
+    const eligible = matches.filter((source) => claims.get(source)?.priority === priority);
+    if (!eligible.length) return file;
+    const sourceFile = eligible[0]!;
+    if (matches.length !== 1 || claims.get(sourceFile)!.count !== 1) {
+      if (clearFirst) throw new AmbiguousRestoredSourceError();
+      return file;
+    }
+    const previousBinding = restored
+      .get(sourceFile)
+      ?.find((row) => row.reimportSource)?.reimportSource;
+    return { ...file, sourceFile, reimportSource: String(previousBinding || binding) };
+  });
+};
+
 // The archive is authoritative. A pending marker is committed WITH its turns;
 // the index can always be rebuilt after an interrupted second-table write.
 // clearFirst stages the entire folder before this single archive commit.
 export const replaceImportedFiles = async (
   collection: string,
-  files: readonly ImportedFile[],
+  imports: readonly ImportedFile[],
   options: ChunkWriteOptions & {
     readonly clearFirst?: boolean;
     readonly requireFullCapture?: boolean;
+    readonly plannedSource?: string;
   } = {},
 ): Promise<number> =>
   withCollectionWriteLock(collection, async () => {
-    const scope = options.clearFirst
-      ? `collection = '${escapeSqlString(collection)}'`
-      : files.map((file) => `(${threadFileFilter(collection, file.sourceFile)})`).join(' OR ');
-    if (!scope) return 0;
+    if (!imports.length && !options.clearFirst) return 0;
+    const resolveSources = async () => {
+      // An additive folder import decides which copies must stay independent
+      // before writing its first file. A later write must honor that decision.
+      if (
+        options.plannedSource !== undefined &&
+        imports.length === 1 &&
+        imports[0]!.sourceFile === options.plannedSource
+      )
+        return imports as readonly BoundImport[];
+      const current = await resolveImportedSources(collection, imports, options.clearFirst);
+      if (options.plannedSource !== undefined && current[0]?.sourceFile !== options.plannedSource)
+        throw new Error('The restored source changed while importing. Retry the import.');
+      return current;
+    };
     for (let attempt = 0; attempt < 3; attempt++) {
       options.signal?.throwIfAborted();
+      const files = await resolveSources();
+      const scope = options.clearFirst
+        ? `collection = '${escapeSqlString(collection)}'`
+        : files.map((file) => `(${threadFileFilter(collection, file.sourceFile)})`).join(' OR ');
       const previous = await withCollectionWriteLock(THREADS_TABLE, () => readThreadScope(scope));
       const previousByKey = new Map(
         previous.map((row) => [JSON.stringify([row.sourceFile, row.conversationKey]), row]),
@@ -755,7 +937,16 @@ export const replaceImportedFiles = async (
           }
           return { ...conversation, turns: [...conversation.turns, ...localTurns] };
         });
-        next.push(...threadRows(collection, file.sourceFile, file.provider, conversations, 'all'));
+        next.push(
+          ...threadRows(
+            collection,
+            file.sourceFile,
+            file.provider,
+            conversations,
+            'all',
+            file.reimportSource,
+          ),
+        );
       }
       // Missing/changed keys retain the full old branch if it has local authorship.
       for (const old of previous) {
@@ -777,6 +968,17 @@ export const replaceImportedFiles = async (
       const embedded = await embedChunks(chunks, options.signal, options.onEmbeddingProgress);
       options.signal?.throwIfAborted();
       const committed = await withCollectionWriteLock(THREADS_TABLE, async () => {
+        if (files !== imports) {
+          const current = await resolveSources();
+          if (
+            files.some(
+              (file, i) =>
+                file.sourceFile !== current[i]?.sourceFile ||
+                file.reimportSource !== current[i]?.reimportSource,
+            )
+          )
+            return false;
+        }
         if (snapshotFingerprint(previous) !== snapshotFingerprint(await readThreadScope(scope)))
           return false;
         options.signal?.throwIfAborted();

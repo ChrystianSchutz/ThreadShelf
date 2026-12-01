@@ -1,10 +1,10 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import {
-  portableSource,
   browserPreferences,
   backupSizeLimit,
   validatePortableBackup,
 } from './portable-backup.js';
+import { portableSource } from './archive-source.js';
 import { join } from 'node:path';
 import { assetId, assetRoot } from './archive-zip.js';
 import { archiveBackupRows, listSourceFilesInCollection, restoreFileRows } from './store.js';

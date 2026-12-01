@@ -1,3 +1,4 @@
+import { portableSource } from './archive-source.js';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createGunzip } from 'node:zlib';
@@ -30,12 +31,6 @@ export async function readPortableBackup(file: string): Promise<unknown> {
 }
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-export const portableSource = (source: string) =>
-  /^(threadshelf:\/\/chat\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|(?:archive:\/\/|capture:\/\/openrouter\/)[a-f0-9]{64})$/i.test(
-    source,
-  )
-    ? source
-    : 'archive://' + hash(source);
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : {};
