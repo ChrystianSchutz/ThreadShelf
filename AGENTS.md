@@ -385,6 +385,8 @@ conventions.
 
 ## Archive workflows
 
+`npx threadshelf backup verify <file>` checks portable library backups locally using the same validation as restore. Both commands read at most 512 MiB of uncompressed JSON. Verification only reads the backup.
+
 See `docs/ARCHIVE_WORKFLOWS.md` for the ZIP/JSONL intake, browser capture, portable backup/restore and opt-in web research. Only explicitly typed web queries go to Exa, Firecrawl or Perplexity. `npx threadshelf restore <backup> <new-directory>` rebuilds an isolated library. Keep capture, backup, attachment and web-search tests synthetic.
 
 ## Vision runtime
