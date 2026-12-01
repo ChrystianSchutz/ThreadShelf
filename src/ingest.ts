@@ -163,6 +163,7 @@ export interface IngestResult {
 
 export interface IngestOptions {
   readonly expectedProvider?: 'codex' | 'claude-code';
+  readonly validateFile?: (file: string) => Promise<void>;
   readonly clearFirst?: boolean;
   readonly onProgress?: (data: ProgressEvent) => void;
   readonly signal?: AbortSignal;
@@ -238,6 +239,7 @@ const ingestFilesInternal = async (
   const planTogether = !clearFirst && files.length > 1 && (await hasRestoredSources(collection));
   const stage = clearFirst || planTogether;
   const indexFile = async (imported: ImportedFile, fileIndex: number, plannedSource?: string) => {
+    if (planTogether) await opts.validateFile?.(imported.sourceFile);
     const previousTokens = totalTokens;
     totalChunks += await replaceImportedFiles(collection, [imported], {
       signal: opts.signal,
@@ -262,6 +264,7 @@ const ingestFilesInternal = async (
       },
     });
     ingestedFiles.push(imported.sourceFile);
+    totalConversations += imported.conversations.length;
   };
 
   for (const filePath of files) {
@@ -280,6 +283,7 @@ const ingestFilesInternal = async (
         providers,
       });
 
+      await opts.validateFile?.(filePath);
       const {
         parsed,
         provider,
@@ -303,8 +307,6 @@ const ingestFilesInternal = async (
         processedFiles++;
         continue;
       }
-
-      totalConversations += parsed.conversations.length;
 
       onProgress({
         status: 'progress',
@@ -384,6 +386,10 @@ const ingestFilesInternal = async (
         },
       });
       ingestedFiles.push(...stagedFiles.map((file) => file.sourceFile));
+      totalConversations = stagedFiles.reduce(
+        (count, file) => count + file.conversations.length,
+        0,
+      );
     } catch (error) {
       if (opts.signal?.aborted) throw opts.signal.reason;
       if ((error as { status?: number }).status === 409) {

@@ -133,10 +133,21 @@ export class AgentSource {
     this.busy = true;
     try {
       const files = changed ?? (await sessionFiles(job.root));
-      let imported = 0;
+      const pending = new Map<string, string>();
       let failed = 0;
       for (const file of files) {
         signal.throwIfAborted();
+        try {
+          const stamp = await fileStamp(job.root, file);
+          if (stamp && job.stamps.get(relative(job.root, file)) !== stamp) pending.set(file, stamp);
+        } catch (e) {
+          if (!missing(e)) failed++;
+        }
+      }
+
+      // Resolve restored identities for the whole batch. Recheck the source at the
+      // actual read/write boundary because other files in the batch can take time.
+      const validateFile = async (file: string) => {
         if (job.watching) {
           // A second server using this library may have disconnected or replaced this source.
           const current = await readFile(configPath(this.id), 'utf8').then(
@@ -153,28 +164,24 @@ export class AgentSource {
             job.abort.abort();
             this.enabled = false;
             this.message = 'This source was disconnected or reconnected in another server.';
-            return;
+            signal.throwIfAborted();
           }
         }
-        const key = relative(job.root, file);
-        try {
-          const stamp = await fileStamp(job.root, file);
-          if (!stamp || job.stamps.get(key) === stamp) continue;
-          const result = await ingestFiles(this.id === 'codex' ? 'codex' : 'claude_code', [file], {
-            expectedProvider: this.id,
-            signal,
-          });
-          if (result.errors.length) {
-            failed++;
-            continue;
-          }
-          job.stamps.set(key, stamp);
-          imported += result.conversations;
-        } catch (e) {
-          signal.throwIfAborted();
-          if (!missing(e)) failed++;
-        }
-      }
+        if ((await fileStamp(job.root, file)) !== pending.get(file))
+          throw new Error('Session file changed during import.');
+      };
+      const result = await ingestFiles(
+        this.id === 'codex' ? 'codex' : 'claude_code',
+        [...pending.keys()],
+        {
+          expectedProvider: this.id,
+          signal,
+          validateFile,
+        },
+      );
+      signal.throwIfAborted();
+      for (const file of result.files) job.stamps.set(relative(job.root, file), pending.get(file)!);
+      failed += result.errors.length;
       if (job.watching)
         await this.save(configPath(this.id) + '.checkpoint', {
           token: job.token,
@@ -182,7 +189,7 @@ export class AgentSource {
         });
       this.message =
         'Conversations updated: ' +
-        imported +
+        result.conversations +
         '.' +
         (failed ? ' Files that could not be indexed: ' + failed + '.' : '');
     } catch {
