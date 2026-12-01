@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { assetId, assetRoot } from './archive-zip.js';
+import { portableSource } from './archive-source.js';
 import {
   archiveBackupRows,
   listSourceFilesInCollection,
@@ -18,12 +19,6 @@ import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
-const portableSource = (source: string) =>
-  /^(threadshelf:\/\/chat\/[0-9a-f-]{36}|(?:archive:\/\/|capture:\/\/openrouter\/)[a-f0-9]{64})$/i.test(
-    source,
-  )
-    ? source
-    : 'archive://' + hash(source);
 export const restoredPreferencesPath = () =>
   join(process.env.UPLOADS_DIR || dataPath('uploads'), '.restored-preferences');
 type Row = Record<string, unknown>;

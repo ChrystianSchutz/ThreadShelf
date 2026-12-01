@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { connect, MergeInsertBuilder } from '@lancedb/lancedb';
 
 const root = await mkdtemp(join(tmpdir(), 'threadshelf-recovery-'));
@@ -77,6 +78,77 @@ const deferred = () => {
 };
 
 describe('durable archive and index recovery', { concurrency: false, timeout: 60_000 }, () => {
+  it('keeps restored thread links and local continuations across moved and updated reimports', async () => {
+    const collection = 'restored_reimport';
+    const portable = 'archive://' + createHash('sha256').update('old location').digest('hex');
+    const original = conversation();
+    const moved = { ...file(), sourceFile: join(root, 'moved', 'export.json') };
+    await store.restoreFileRows(collection, portable, moved.provider, [original]);
+    const target = await chats.resolveStoredThreadGenerationTarget(
+      collection,
+      portable,
+      original.key,
+    );
+    await chats.appendStoredThreadExchange(target, 'Locally authored follow-up', response);
+
+    const added = { ai: 'New upstream answer' };
+    const appended = { ...original, turns: [...original.turns, added] };
+    for (const clearFirst of [false, true]) {
+      await store.replaceImportedFiles(collection, [{ ...moved, conversations: [appended] }], {
+        clearFirst,
+      });
+      const rows = await rawThreads(collection);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].sourceFile, portable);
+      assert.deepEqual(
+        JSON.parse(rows[0].turnsJson).map((t) => t.user || t.ai),
+        [original.turns[0].user, added.ai, 'Locally authored follow-up', response.content],
+      );
+      assert.deepEqual(
+        [...new Set((await rawChunks(collection)).map((r) => r.sourceFile))],
+        [portable],
+      );
+    }
+
+    // The local binding survives changes to the previously matched text.
+    await store.replaceImportedFiles(collection, [
+      { ...moved, conversations: [conversation('Edited upstream question')] },
+    ]);
+    const [bound] = await rawThreads(collection);
+    assert.equal(bound.sourceFile, portable);
+    assert.equal(JSON.parse(bound.turnsJson)[0].user, 'Edited upstream question');
+
+    // A different input with the same basename and key must not take over a bound source.
+    await store.replaceImportedFiles(collection, [
+      { ...moved, sourceFile: join(root, 'other', 'export.json') },
+    ]);
+    assert.equal((await rawThreads(collection)).length, 2);
+  });
+
+  it('prefers the original path hash and leaves ambiguous moved sources independent', async () => {
+    const collection = 'restored_ambiguity';
+    const first = 'archive://' + createHash('sha256').update(source).digest('hex');
+    const second = 'archive://' + createHash('sha256').update('second path').digest('hex');
+    for (const id of [first, second])
+      await store.restoreFileRows(collection, id, 'openai', [conversation()]);
+    const moved = { ...file(), sourceFile: join(root, 'unknown', 'export.json') };
+    await assert.rejects(
+      store.replaceImportedFiles(collection, [moved], { clearFirst: true }),
+      /Multiple restored sources/,
+    );
+    await store.replaceImportedFiles(collection, [moved]);
+    assert.equal((await rawThreads(collection)).length, 3);
+    await store.replaceImportedFiles(collection, [
+      file([conversation('Rewritten original export')]),
+    ]);
+    assert.equal((await rawThreads(collection)).length, 3);
+    assert.equal(
+      JSON.parse((await store.getStoredThreads(collection, first))[0].turnsJson)[0].user,
+      'Rewritten original export',
+    );
+    await store.replaceImportedFiles('other_collection', [file()]);
+    assert.equal((await rawThreads('other_collection'))[0].sourceFile, source);
+  });
   it('lets another collection save while import embedding is paused', async () => {
     await store.replaceImportedFiles('unblocked_chat', [file()]);
     const target = await chats.resolveStoredThreadGenerationTarget(

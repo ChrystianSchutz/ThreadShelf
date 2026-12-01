@@ -11,6 +11,17 @@ export function ThreadPage() {
   const activeColl = useUIStore((s) => s.activeColl);
 
   const collection = search.collection ?? activeColl;
+  const passageText = useUIStore(
+    (s) =>
+      search.passageId &&
+      s.passages.find(
+        (p) =>
+          p.id === search.passageId &&
+          p.collection === collection &&
+          p.sourceFile === search.sourceFile &&
+          p.conversationKey === search.conversationKey,
+      )?.text,
+  );
 
   return (
     <ThreadReader
@@ -19,6 +30,7 @@ export function ThreadPage() {
       conversationKey={search.conversationKey}
       title={search.title}
       matchIdx={search.matchIdx}
+      passageText={passageText}
       provider={search.provider}
       model={search.model}
       onBack={() => router.history.back()}

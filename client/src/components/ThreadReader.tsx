@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ThreadTurn, RoleFilters } from '../types';
 import { Icons } from '../icons';
@@ -31,6 +31,7 @@ interface ThreadReaderProps {
   readonly conversationKey?: string;
   readonly title?: string;
   readonly matchIdx?: number;
+  readonly passageText?: string;
   readonly provider?: string;
   readonly model?: string;
   readonly onBack: () => void;
@@ -88,7 +89,8 @@ export function ThreadReader({
   collection,
   conversationKey,
   title: initialTitle,
-  matchIdx,
+  matchIdx: savedIndex,
+  passageText,
   provider: providerKey,
   model: modelName,
   onBack,
@@ -97,6 +99,16 @@ export function ThreadReader({
   onSimilar,
 }: ThreadReaderProps) {
   const [turns, setTurns] = useState<ThreadTurn[] | null>(null);
+  const matchIdx = useMemo(() => {
+    if (!turns || !passageText || savedIndex == null) return savedIndex;
+    // A reimport can insert new upstream messages before a bookmarked local reply.
+    const atIndex = turns[savedIndex];
+    if (atIndex && getTurnText(atIndex).includes(passageText)) return savedIndex;
+    const first = turns.findIndex((t) => getTurnText(t).includes(passageText));
+    if (first < 0 || turns.some((t, i) => i > first && getTurnText(t).includes(passageText)))
+      return savedIndex;
+    return first;
+  }, [turns, savedIndex, passageText]);
   const [createdInThreadShelf, setCreatedInThreadShelf] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [visible, setVisible] = useState<RoleFilters>({ user: true, thinking: false, ai: true });
@@ -151,7 +163,7 @@ export function ThreadReader({
       const top = matchedRef.current.offsetTop - 140;
       innerRef.current.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     }
-  }, [turns]);
+  }, [turns, matchIdx]);
 
   const toggleRole = (r: keyof RoleFilters) => setVisible((v) => ({ ...v, [r]: !v[r] }));
 

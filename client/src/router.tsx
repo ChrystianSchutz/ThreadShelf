@@ -73,6 +73,7 @@ export interface ThreadParams {
   provider?: string;
   model?: string;
   matchIdx?: number;
+  passageId?: string;
 }
 
 const threadRoute = createRoute({
@@ -89,6 +90,7 @@ const threadRoute = createRoute({
     provider: typeof search.provider === 'string' ? search.provider : undefined,
     model: typeof search.model === 'string' ? search.model : undefined,
     matchIdx: typeof search.matchIdx === 'number' ? search.matchIdx : undefined,
+    passageId: typeof search.passageId === 'string' ? search.passageId : undefined,
   }),
 });
 

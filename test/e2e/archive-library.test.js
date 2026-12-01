@@ -252,6 +252,26 @@ it('imports sharded ZIPs, opens linked assets and restores a portable library wi
         r.json(),
       );
       assert.deepEqual(prefs, backup.preferences);
+      // The upload root on this machine differs from the original path hashed in the v1 backup.
+      const reimport = new FormData();
+      reimport.append('collectionName', 'sample');
+      reimport.append('sample/archive.zip', new Blob([bytes]), 'archive.zip');
+      const importedAgain = await fetch(restored.baseUrl + '/api/ingest-upload', {
+        method: 'POST',
+        body: reimport,
+      }).then((r) => r.json());
+      assert.deepEqual(importedAgain.result.errors, []);
+      const afterImport = await fetch(restored.baseUrl + '/api/archive/backup', { method: 'POST' });
+      assert.equal(afterImport.status, 200);
+      const repeated = JSON.parse(gunzipSync(Buffer.from(await afterImport.arrayBuffer())));
+      assert.deepEqual(
+        repeated.threads.filter((t) => t.collection === 'sample'),
+        backup.threads.filter((t) => t.collection === 'sample'),
+      );
+      const pinned = await fetch(
+        restored.baseUrl + '/api/thread?' + new URLSearchParams(prefs.pinnedConversations[0]),
+      ).then((r) => r.json());
+      assert.deepEqual(pinned.turns, thread.turns);
     } finally {
       await restored.stop();
     }

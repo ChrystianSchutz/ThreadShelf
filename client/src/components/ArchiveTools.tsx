@@ -264,6 +264,7 @@ export function ArchiveTools({ collection }: { collection: string }) {
                       collection: b.collection,
                       conversationKey: b.conversationKey,
                       matchIdx: b.matchIdx,
+                      passageId: b.id,
                     }}
                   >
                     {b.tag ? b.tag + ' · ' : ''}
