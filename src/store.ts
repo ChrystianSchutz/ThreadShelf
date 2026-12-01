@@ -1146,6 +1146,32 @@ const passesExactFilters = (row: SearchResult, modelFilter: string): boolean =>
   isSearchableDocument(row.document) &&
   (!modelFilter || normalizeModelFilter(row.metadata.model).includes(modelFilter));
 
+/** Used both before a collection is truncated and after collections are merged. */
+export const searchResultComparator = (query: string, keywordBoost: boolean) => {
+  const raw = keywordBoost ? query.trim() : '';
+  const needle = raw.toLowerCase();
+  // Preserve case for detecting a code symbol, while matching its text case-insensitively.
+  const symbol =
+    !/\s/.test(raw) &&
+    (/[\p{N}_.:/\\-]/u.test(raw) || /[a-z][A-Z]/.test(raw) || /^[A-Z]{2,}$/.test(raw));
+  const errorMessage = /^(?:[\w.]*?(?:Error|Exception)|[A-Z][A-Z0-9_]{2,}):\s+\S/.test(raw);
+  const literal = symbol || errorMessage;
+  const distance = (row: SearchResult) => row.distance ?? Number.POSITIVE_INFINITY;
+  return (a: SearchResult, b: SearchResult): number => {
+    if (needle) {
+      const aMatch = a.document.toLowerCase().includes(needle);
+      const bMatch = b.document.toLowerCase().includes(needle);
+      if (aMatch !== bMatch) {
+        if (literal) return aMatch ? -1 : 1;
+        // An exact prose phrase is evidence of relevance, but can also be a
+        // quotation. Give it a modest discount on cosine distance.
+        return distance(a) * (aMatch ? 0.9 : 1) - distance(b) * (bMatch ? 0.9 : 1);
+      }
+    }
+    return distance(a) - distance(b);
+  };
+};
+
 export const searchCollection = async (
   collection: string,
   query: string,
@@ -1176,17 +1202,7 @@ export const searchCollection = async (
   };
   const rows = await nearest(firstWindow);
 
-  if (keywordBoost && query.trim()) {
-    const q = query.trim().toLowerCase();
-    rows.sort((a, b) => {
-      const aHas = a.document.toLowerCase().includes(q);
-      const bHas = b.document.toLowerCase().includes(q);
-      if (aHas && !bHas) return -1;
-      if (!aHas && bHas) return 1;
-      return (a.distance ?? 0) - (b.distance ?? 0);
-    });
-  }
-
+  if (keywordBoost) rows.sort(searchResultComparator(query, true));
   return rows.slice(0, n);
 };
 
