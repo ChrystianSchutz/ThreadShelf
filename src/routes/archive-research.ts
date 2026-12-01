@@ -115,6 +115,9 @@ router.get('/api/archive/attachments/:id', requireLoopback, (req, res) => {
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, no-store',
   });
+  // A sandboxed document cannot load Chromium's built-in PDF viewer, so PDFs would open
+  // as a blank tab. Download them instead of relaxing the sandbox for imported files.
+  if (req.params.id.endsWith('.pdf')) res.attachment(req.params.id);
   res.sendFile(req.params.id, { root: assetRoot(), dotfiles: 'allow' });
 });
 export default router;

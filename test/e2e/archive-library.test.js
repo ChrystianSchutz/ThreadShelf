@@ -2,7 +2,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { crc32, gunzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { startApiServer } from './helpers.js';
@@ -39,6 +39,115 @@ it('keeps earlier OpenRouter turns when a second capture is incomplete', async (
     await server.stop();
   }
 });
+// Smallest valid one-page PDF, with a correct xref table.
+function syntheticPdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets = objects.map((object, i) => {
+    const offset = body.length;
+    body += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += String(offset).padStart(10, '0') + ' 00000 n \n';
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, 'latin1');
+}
+
+// Minimal stored (uncompressed) ZIP writer, enough for an export fixture.
+function storedZip(files) {
+  const locals = [],
+    centrals = [];
+  let offset = 0;
+  for (const [name, data] of Object.entries(files)) {
+    const fileName = Buffer.from(name);
+    const fields = (header) => {
+      header.writeUInt16LE(20, 4);
+      return header;
+    };
+    const local = fields(Buffer.alloc(30));
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(33, 12); // 1980-01-01
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(fileName.length, 26);
+    const central = fields(Buffer.alloc(46));
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(33, 14);
+    central.writeUInt32LE(crc32(data), 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(fileName.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, fileName, data);
+    centrals.push(central, fileName);
+    offset += local.length + fileName.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+it('downloads an imported PDF attachment instead of opening it in a sandboxed tab', async () => {
+  const server = await startApiServer({ portBase: 23500 });
+  try {
+    const pdf = syntheticPdf();
+    const conversations = [
+      {
+        uuid: 'synthetic-pdf-brief',
+        name: 'Synthetic PDF brief',
+        chat_messages: [
+          {
+            sender: 'human',
+            text: 'Summarize the attached brief.',
+            files: [{ file_name: 'brief.pdf' }],
+          },
+          { sender: 'assistant', text: 'It is a blank one-page synthetic brief.' },
+        ],
+      },
+    ];
+    const zip = storedZip({
+      'conversations.json': Buffer.from(JSON.stringify(conversations)),
+      'brief.pdf': pdf,
+    });
+    const form = new FormData();
+    form.append('collectionName', 'pdfs');
+    form.append('pdfs/export.zip', new Blob([zip]), 'export.zip');
+    const upload = await fetch(server.baseUrl + '/api/ingest-upload', {
+      method: 'POST',
+      body: form,
+    }).then((r) => r.json());
+    assert.deepEqual(upload.result.errors, []);
+    assert.equal(upload.result.conversations, 1);
+    const res = await fetch(server.baseUrl + '/api/archive/backup', { method: 'POST' });
+    const backup = JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())));
+    const thread = backup.threads.find((t) => t.key === 'anthropic:synthetic-pdf-brief');
+    const [id] = thread.turns[0].archiveAssets;
+    assert.match(id, /^[a-f0-9]{64}\.pdf$/);
+    const attachment = await fetch(server.baseUrl + '/api/archive/attachments/' + id);
+    assert.equal(attachment.status, 200);
+    assert.equal(attachment.headers.get('content-disposition'), `attachment; filename="${id}"`);
+    assert.match(attachment.headers.get('content-type'), /^application\/pdf/);
+    assert.match(attachment.headers.get('content-security-policy'), /sandbox/);
+    assert.equal(attachment.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), pdf);
+  } finally {
+    await server.stop();
+  }
+});
+
 it('imports sharded ZIPs, opens linked assets and restores a portable library with its pins', async () => {
   const server = await startApiServer({ portBase: 18000 });
   try {
@@ -100,7 +209,12 @@ it('imports sharded ZIPs, opens linked assets and restores a portable library wi
     const imported = backup.threads.find((t) => t.key === pin.conversationKey);
     const id = imported.turns[0].archiveAssets[0];
     assert.ok(backup.assets[id]);
-    assert.equal((await fetch(url + '/api/archive/attachments/' + id)).status, 200);
+    // The ChatGPT fixture carries a PNG: it opens inline, sandboxed, with no download header.
+    assert.match(id, /\.png$/);
+    const attachment = await fetch(url + '/api/archive/attachments/' + id);
+    assert.equal(attachment.status, 200);
+    assert.match(attachment.headers.get('content-security-policy'), /sandbox/);
+    assert.equal(attachment.headers.get('content-disposition'), null);
     assert.equal(backup.preferences.pinnedConversations[0].sourceFile, imported.source);
     const file = join(server.tempRoot, 'backup.gz'),
       target = join(server.tempRoot, 'restored');

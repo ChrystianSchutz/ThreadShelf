@@ -523,17 +523,19 @@ export function ThreadReader({
                         text
                       )}
                     </div>
-                    {turn.archiveAssets?.map((id) => (
-                      <a
-                        className="btn"
-                        key={id}
-                        href={'/api/archive/attachments/' + encodeURIComponent(id)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open {id.split('.').pop()?.toUpperCase()} attachment
-                      </a>
-                    ))}
+                    {turn.archiveAssets?.map((id) => {
+                      const href = '/api/archive/attachments/' + encodeURIComponent(id);
+                      // The server sends PDFs as downloads (see archive-research.ts).
+                      return id.endsWith('.pdf') ? (
+                        <a className="btn" key={id} href={href} download>
+                          Download PDF attachment
+                        </a>
+                      ) : (
+                        <a className="btn" key={id} href={href} target="_blank" rel="noreferrer">
+                          Open {id.split('.').pop()?.toUpperCase()} attachment
+                        </a>
+                      );
+                    })}
                     {isLong && (
                       <button className="show-more" onClick={() => toggleExpand(i)}>
                         {isLongOpen ? 'Show less' : 'Show more'}
