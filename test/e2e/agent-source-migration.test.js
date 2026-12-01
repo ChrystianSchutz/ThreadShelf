@@ -124,6 +124,19 @@ it('keeps a bookmarked agent conversation searchable across backup, restore and 
       entries.map((entry) => [entry.provider, entry.conversations, entry.status]),
       [['codex', 1, 'reindex']],
     );
+    const duplicate = join(movedSessions, 'second-copy.jsonl');
+    await copyFile(movedFile, duplicate);
+    const additive = await fetch(folderPreview);
+    assert.equal(additive.status, 200);
+    assert.deepEqual(
+      (await additive.json()).entries.map((entry) => entry.status),
+      ['new', 'new'],
+    );
+    folderPreview.searchParams.set('clearFirst', 'true');
+    const destructive = await fetch(folderPreview);
+    assert.equal(destructive.status, 409);
+    assert.match((await destructive.json()).error, /multiple restored sources or input files/i);
+    await rm(duplicate);
     await post(server.baseUrl, '/api/agent-sources/codex/connect', { watch: false });
     const updated = await waitForPassage(server.baseUrl, updatedPrompt);
     assert.equal(updated.sourceFile, restoredPin.sourceFile);
