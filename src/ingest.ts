@@ -3,7 +3,13 @@ import { readExportZip } from './archive-zip.js';
 import { decodeTranscript } from './agent-transcript.js';
 import { join, relative, resolve } from 'path';
 import { parseConversationGroups, detectProvider } from './parser.js';
-import { replaceImportedFiles, type ImportedFile } from './store.js';
+import {
+  AmbiguousRestoredSourceError,
+  hasRestoredSources,
+  resolveImportedSources,
+  replaceImportedFiles,
+  type ImportedFile,
+} from './store.js';
 
 interface DirEntry {
   readonly name: string;
@@ -27,7 +33,9 @@ const SKIP_FILES = new Set(
 export const isExportFileName = (name: string): boolean => {
   const lowerName = name.toLowerCase();
   if (SKIP_FILES.has(lowerName)) return false;
-  return /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName));
+  return (
+    /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName))
+  );
 };
 
 const isPotentialExportFile = (entry: { name: string; isFile: () => boolean }): boolean => {
@@ -185,6 +193,35 @@ const ingestFilesInternal = async (
     elapsedMs: 0,
   });
 
+  const planTogether = !clearFirst && files.length > 1 && (await hasRestoredSources(collection));
+  const stage = clearFirst || planTogether;
+  const indexFile = async (imported: ImportedFile, fileIndex: number, plannedSource?: string) => {
+    const previousTokens = totalTokens;
+    totalChunks += await replaceImportedFiles(collection, [imported], {
+      signal: opts.signal,
+      plannedSource,
+      onEmbeddingProgress: (done, total, tokens) => {
+        totalTokens = previousTokens + tokens;
+        onProgress({
+          status: 'progress',
+          phase: 'embedding',
+          totalFiles,
+          processedFiles: fileIndex,
+          currentFile: imported.sourceFile,
+          totalChunks,
+          totalTokens,
+          elapsedMs: Date.now() - startTime,
+          embeddingDone: done,
+          embeddingTotal: total,
+          progressPercent:
+            (stage ? 20 : 0) +
+            ((stage ? 75 : 95) * (fileIndex + done / Math.max(total, 1))) / Math.max(totalFiles, 1),
+        });
+      },
+    });
+    ingestedFiles.push(imported.sourceFile);
+  };
+
   for (const filePath of files) {
     opts.signal?.throwIfAborted();
     try {
@@ -232,8 +269,8 @@ const ingestFilesInternal = async (
 
       onProgress({
         status: 'progress',
-        phase: clearFirst ? 'reading' : 'embedding',
-        progressPercent: clearFirst ? (20 * processedFiles) / Math.max(totalFiles, 1) : undefined,
+        phase: stage ? 'reading' : 'embedding',
+        progressPercent: stage ? (20 * processedFiles) / Math.max(totalFiles, 1) : undefined,
         totalFiles,
         processedFiles,
         currentFile: filePath,
@@ -245,31 +282,8 @@ const ingestFilesInternal = async (
       });
 
       const imported = { sourceFile: filePath, provider, conversations: parsed.conversations };
-      if (clearFirst) stagedFiles.push(imported);
-      else {
-        const previousTokens = totalTokens;
-        totalChunks += await replaceImportedFiles(collection, [imported], {
-          signal: opts.signal,
-          onEmbeddingProgress: (done, total, tokens) => {
-            totalTokens = previousTokens + tokens;
-            onProgress({
-              status: 'progress',
-              phase: 'embedding',
-              totalFiles,
-              processedFiles,
-              currentFile: filePath,
-              totalChunks,
-              totalTokens,
-              elapsedMs: Date.now() - startTime,
-              embeddingDone: done,
-              embeddingTotal: total,
-              progressPercent:
-                (95 * (processedFiles + done / Math.max(total, 1))) / Math.max(totalFiles, 1),
-            });
-          },
-        });
-        ingestedFiles.push(filePath);
-      }
+      if (stage) stagedFiles.push(imported);
+      else await indexFile(imported, processedFiles);
     } catch (e) {
       if (opts.signal?.aborted) throw opts.signal.reason;
       errors.push(`${filePath}: ${(e as Error).message}`);
@@ -278,8 +292,8 @@ const ingestFilesInternal = async (
     processedFiles++;
     onProgress({
       status: 'progress',
-      phase: clearFirst ? 'reading' : undefined,
-      progressPercent: ((clearFirst ? 20 : 95) * processedFiles) / Math.max(totalFiles, 1),
+      phase: stage ? 'reading' : undefined,
+      progressPercent: ((stage ? 20 : 95) * processedFiles) / Math.max(totalFiles, 1),
       totalFiles,
       processedFiles,
       currentFile: filePath,
@@ -291,7 +305,22 @@ const ingestFilesInternal = async (
     });
   }
 
-  const replacementSkipped =
+  if (planTogether) {
+    // Preserve per-file error handling, but determine ambiguous source identities
+    // using the whole batch before the first successful import creates a binding.
+    const plan = await resolveImportedSources(collection, stagedFiles);
+    for (const [index, file] of stagedFiles.entries()) {
+      opts.signal?.throwIfAborted();
+      try {
+        await indexFile(file, index, plan[index]!.sourceFile);
+      } catch (e) {
+        if (opts.signal?.aborted) throw opts.signal.reason;
+        errors.push(`${file.sourceFile}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  let replacementSkipped =
     clearFirst && (errors.length > 0 || skippedFiles.length > 0 || stagedFiles.length === 0);
   if (clearFirst && !replacementSkipped) {
     try {
@@ -318,6 +347,7 @@ const ingestFilesInternal = async (
     } catch (error) {
       if (opts.signal?.aborted) throw opts.signal.reason;
       errors.push(`Collection replacement: ${(error as Error).message}`);
+      if (error instanceof AmbiguousRestoredSourceError) replacementSkipped = true;
     }
   }
 

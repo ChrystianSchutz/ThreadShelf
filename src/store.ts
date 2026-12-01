@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { portableModelLabel } from './model-label.js';
 import { portableSource } from './archive-source.js';
 import { isDeepStrictEqual } from 'node:util';
+import { existsSync } from 'node:fs';
 
 const DB_PATH = process.env.LANCEDB_PATH || dataPath('lancedb');
 const EMBED_BATCH_SIZE = Math.max(1, Number(process.env.EMBED_BATCH_SIZE) || 25);
@@ -673,6 +674,36 @@ const snapshotFingerprint = (rows: Record<string, unknown>[]): string =>
 
 type BoundImport = ImportedFile & { readonly reimportSource?: string };
 
+export class AmbiguousRestoredSourceError extends Error {
+  constructor() {
+    super(
+      'Multiple restored sources or input files match. Import without replacing the collection to keep existing threads.',
+    );
+  }
+}
+
+// Preview shares these reads with import. Opening a new database or lazily
+// migrating an existing table would mutate the library during a preview.
+async function inspectThreadSources(collection: string) {
+  if (!db && !existsSync(DB_PATH)) return;
+  const table = await openTable(THREADS_TABLE);
+  if (!table) return;
+  const columns = new Set((await table.schema()).fields.map((field) => field.name));
+  const active =
+    `collection = '${escapeSqlString(collection)}'` +
+    (columns.has('indexPending') ? " AND indexPending NOT IN ('delete', 'reset')" : '');
+  return { table, columns, active };
+}
+
+export async function hasRestoredSources(collection: string): Promise<boolean> {
+  const view = await inspectThreadSources(collection);
+  if (!view) return false;
+  const scope = `${view.active} AND sourceFile LIKE 'archive://%'`;
+  return (
+    (await view.table.query().where(scope).select(['sourceFile']).limit(1).toArray()).length > 0
+  );
+}
+
 // Keep the restored URI as the identity of both the archive and its vectors:
 // existing pins can then open the same thread after the physical file moves.
 export const resolveImportedSources = async (
@@ -680,15 +711,18 @@ export const resolveImportedSources = async (
   files: readonly ImportedFile[],
   clearFirst?: boolean,
 ): Promise<readonly BoundImport[]> => {
-  const table = await openTable(THREADS_TABLE);
-  if (!table || !files.length) return files;
-  await ensureThreadsSchema(table);
-  const collectionFilter = `collection = '${escapeSqlString(collection)}'`;
-  const active = `${collectionFilter} AND indexPending NOT IN ('delete', 'reset')`;
+  if (!files.length) return files;
+  const view = await inspectThreadSources(collection);
+  if (!view) return files;
+  const { table, columns, active } = view;
   const metadata = await table
     .query()
     .where(`${active} AND sourceFile LIKE 'archive://%'`)
-    .select(['sourceFile', 'conversationKey', 'provider', 'reimportSource', 'indexPending'])
+    .select(
+      ['sourceFile', 'conversationKey', 'provider', 'reimportSource', 'indexPending'].filter(
+        (column) => columns.has(column),
+      ),
+    )
     .limit(Number.MAX_SAFE_INTEGER)
     .toArray();
   if (!metadata.length) return files;
@@ -711,12 +745,15 @@ export const resolveImportedSources = async (
     ).map((row) => row.sourceFile),
   );
 
-  const resolved: BoundImport[] = [];
-  const claimed = new Set<string>();
+  const candidates: { file: ImportedFile; binding: string; matches: string[]; priority: number }[] =
+    [];
+  // The original path outranks a later local binding, and both outrank content.
+  // Keep the strongest claims for every source before choosing any winner.
+  const claims = new Map<string, { priority: number; count: number }>();
   for (const file of files) {
     const binding = portableSource(file.sourceFile);
     if (existing.has(file.sourceFile) || file.sourceFile === binding) {
-      resolved.push(file);
+      candidates.push({ file, binding, matches: [], priority: 0 });
       continue;
     }
     const matches = restored.has(binding)
@@ -724,6 +761,7 @@ export const resolveImportedSources = async (
       : [...restored]
           .filter(([, rows]) => rows.some((row) => row.reimportSource === binding))
           .map(([source]) => source);
+    const priority = restored.has(binding) ? 3 : matches.length ? 2 : 1;
     if (!matches.length) {
       const byKey = new Map(file.conversations.map((c) => [c.key, c]));
       for (const [source, rows] of restored) {
@@ -743,10 +781,14 @@ export const resolveImportedSources = async (
         // Many providers have positional or title-based keys. Check the whole
         // archived imported prefix, including timestamps and attachment IDs.
         const old = new Map(
-          (await readThreadScope(threadFileFilter(collection, source))).map((row) => [
-            row.conversationKey,
-            row,
-          ]),
+          (
+            await table
+              .query()
+              .where(threadFileFilter(collection, source))
+              .select(['conversationKey', 'turnsJson'])
+              .limit(Number.MAX_SAFE_INTEGER)
+              .toArray()
+          ).map((row) => [row.conversationKey, row]),
         );
         if (
           originals.every((row) => {
@@ -765,29 +807,29 @@ export const resolveImportedSources = async (
           })
         )
           matches.push(source);
-        if (matches.length > 1) break;
       }
     }
-    if (matches.length === 1) {
-      const sourceFile = matches[0]!;
-      if (claimed.has(sourceFile))
-        throw new Error(
-          'Multiple input files match the same restored source. Import them separately.',
-        );
-      claimed.add(sourceFile);
-      const previousBinding = restored
-        .get(sourceFile)
-        ?.find((row) => row.reimportSource)?.reimportSource;
-      resolved.push({ ...file, sourceFile, reimportSource: String(previousBinding || binding) });
-    } else {
-      if (clearFirst && matches.length > 1)
-        throw new Error(
-          'Multiple restored sources match this export. Import without replacing the collection to keep existing threads.',
-        );
-      resolved.push(file);
+    candidates.push({ file, binding, matches, priority });
+    for (const source of matches) {
+      const current = claims.get(source);
+      if (!current || priority > current.priority) claims.set(source, { priority, count: 1 });
+      else if (current.priority === priority) current.count++;
     }
   }
-  return resolved;
+
+  return candidates.map(({ file, binding, matches, priority }) => {
+    const eligible = matches.filter((source) => claims.get(source)?.priority === priority);
+    if (!eligible.length) return file;
+    const sourceFile = eligible[0]!;
+    if (matches.length !== 1 || claims.get(sourceFile)!.count !== 1) {
+      if (clearFirst) throw new AmbiguousRestoredSourceError();
+      return file;
+    }
+    const previousBinding = restored
+      .get(sourceFile)
+      ?.find((row) => row.reimportSource)?.reimportSource;
+    return { ...file, sourceFile, reimportSource: String(previousBinding || binding) };
+  });
 };
 
 // The archive is authoritative. A pending marker is committed WITH its turns;
@@ -799,13 +841,28 @@ export const replaceImportedFiles = async (
   options: ChunkWriteOptions & {
     readonly clearFirst?: boolean;
     readonly requireFullCapture?: boolean;
+    readonly plannedSource?: string;
   } = {},
 ): Promise<number> =>
   withCollectionWriteLock(collection, async () => {
     if (!imports.length && !options.clearFirst) return 0;
+    const resolveSources = async () => {
+      // An additive folder import decides which copies must stay independent
+      // before writing its first file. A later write must honor that decision.
+      if (
+        options.plannedSource !== undefined &&
+        imports.length === 1 &&
+        imports[0]!.sourceFile === options.plannedSource
+      )
+        return imports as readonly BoundImport[];
+      const current = await resolveImportedSources(collection, imports, options.clearFirst);
+      if (options.plannedSource !== undefined && current[0]?.sourceFile !== options.plannedSource)
+        throw new Error('The restored source changed while importing. Retry the import.');
+      return current;
+    };
     for (let attempt = 0; attempt < 3; attempt++) {
       options.signal?.throwIfAborted();
-      const files = await resolveImportedSources(collection, imports, options.clearFirst);
+      const files = await resolveSources();
       const scope = options.clearFirst
         ? `collection = '${escapeSqlString(collection)}'`
         : files.map((file) => `(${threadFileFilter(collection, file.sourceFile)})`).join(' OR ');
@@ -912,7 +969,7 @@ export const replaceImportedFiles = async (
       options.signal?.throwIfAborted();
       const committed = await withCollectionWriteLock(THREADS_TABLE, async () => {
         if (files !== imports) {
-          const current = await resolveImportedSources(collection, imports, options.clearFirst);
+          const current = await resolveSources();
           if (
             files.some(
               (file, i) =>

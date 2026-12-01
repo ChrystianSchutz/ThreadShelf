@@ -36,6 +36,8 @@ function progressFromEvent(event: IngestStreamEvent): IngestProgress {
 
 function formatCompletedMessage(event: IngestStreamEvent): string {
   const result = event.result;
+  if (result?.replacementSkipped && result.errors?.length)
+    return 'Nothing was saved. The existing collection was kept. ' + result.errors[0];
   if (result?.replacementSkipped)
     return 'Nothing was saved. The existing collection was kept because the folder contains empty or invalid exports, or no conversations. Fix the exports and retry.';
   const fileCount = result?.files?.length ?? 0;
