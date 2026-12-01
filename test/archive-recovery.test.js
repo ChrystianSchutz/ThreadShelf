@@ -78,6 +78,19 @@ const deferred = () => {
 };
 
 describe('durable archive and index recovery', { concurrency: false, timeout: 60_000 }, () => {
+  it('previews restored sources while the first vector table is being published', async () => {
+    const collection = 'restored_first_index';
+    const portable = 'archive://' + createHash('sha256').update('first import').digest('hex');
+    await store.restoreFileRows(collection, portable, 'openai', [conversation()]);
+    // LanceDB lists the table directory before its first manifest is published.
+    await mkdir(join(process.env.LANCEDB_PATH, collection + '.lance'));
+    assert.ok((await db.tableNames()).includes(collection));
+    assert.deepEqual(await store.listImportSourceFiles(collection), [portable]);
+    const legacy = 'existing-export.json';
+    await db.createTable(collection, [{ sourceFile: legacy, vector: [0.1] }]);
+    assert.deepEqual((await store.listImportSourceFiles(collection)).sort(), [portable, legacy]);
+  });
+
   it('keeps restored thread links and local continuations across moved and updated reimports', async () => {
     const collection = 'restored_reimport';
     const portable = 'archive://' + createHash('sha256').update('old location').digest('hex');

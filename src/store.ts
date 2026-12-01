@@ -1536,6 +1536,10 @@ export const listSourceFilesInCollection = async (
     }
     return [...files].sort();
   } catch (error) {
+    // LanceDB can list a new table before its first manifest exists. No vector
+    // sources have been published yet; preview can still use the archive rows.
+    if (error instanceof Error && error.message.startsWith(`Table '${collection}' was not found`))
+      return [];
     if (strict) throw error;
     console.warn(`[store:listSourceFiles:${collection}]`, error);
     return [];
