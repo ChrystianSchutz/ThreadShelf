@@ -37,10 +37,23 @@ describe('cross-collection search ranking', () => {
     assert.strictEqual(rows[0].document, 'Restart pending jobs');
   });
 
-  it('retains exact-match priority for a technical identifier', () => {
-    const rows = [result('restart failed', 0.05), result('Error E_JOB_42', 0.6)];
-    rows.sort(searchResultComparator('e_job_42', true));
-    assert.strictEqual(rows[0].document, 'Error E_JOB_42');
+  for (const query of [
+    'E_JOB_42',
+    'getAllCollections',
+    'ECONNREFUSED',
+    'TypeError: x is not a function',
+  ]) {
+    it(`retains exact-match priority for ${query}`, () => {
+      const rows = [result('relevant context', 0.05), result('Log: ' + query.toLowerCase(), 0.6)];
+      rows.sort(searchResultComparator(query, true));
+      assert.strictEqual(rows[0].document, 'Log: ' + query.toLowerCase());
+    });
+  }
+
+  it('does not prioritize an ordinary sentence with punctuation as a code literal', () => {
+    const rows = [result('cache settings', 0.1), result('See also Cache: how to refresh?', 0.8)];
+    rows.sort(searchResultComparator('Cache: how to refresh?', true));
+    assert.strictEqual(rows[0].document, 'cache settings');
   });
 
   it('uses distance as the tie-breaker between equally boosted results', () => {

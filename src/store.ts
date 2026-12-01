@@ -1148,17 +1148,21 @@ const passesExactFilters = (row: SearchResult, modelFilter: string): boolean =>
 
 /** Used both before a collection is truncated and after collections are merged. */
 export const searchResultComparator = (query: string, keywordBoost: boolean) => {
-  const needle = keywordBoost ? query.trim().toLowerCase() : '';
-  // Filenames, error codes, versions and similar single-token literals can lose
-  // their meaning in an embedding. Keep exact matches first for those queries.
-  const identifier = /^(?=.*[\p{N}_.:/\\-])\S+$/u.test(needle);
+  const raw = keywordBoost ? query.trim() : '';
+  const needle = raw.toLowerCase();
+  // Preserve case for detecting a code symbol, while matching its text case-insensitively.
+  const symbol =
+    !/\s/.test(raw) &&
+    (/[\p{N}_.:/\\-]/u.test(raw) || /[a-z][A-Z]/.test(raw) || /^[A-Z]{2,}$/.test(raw));
+  const errorMessage = /^(?:[\w.]*?(?:Error|Exception)|[A-Z][A-Z0-9_]{2,}):\s+\S/.test(raw);
+  const literal = symbol || errorMessage;
   const distance = (row: SearchResult) => row.distance ?? Number.POSITIVE_INFINITY;
   return (a: SearchResult, b: SearchResult): number => {
     if (needle) {
       const aMatch = a.document.toLowerCase().includes(needle);
       const bMatch = b.document.toLowerCase().includes(needle);
       if (aMatch !== bMatch) {
-        if (identifier) return aMatch ? -1 : 1;
+        if (literal) return aMatch ? -1 : 1;
         // An exact prose phrase is evidence of relevance, but can also be a
         // quotation. Give it a modest discount on cosine distance.
         return distance(a) * (aMatch ? 0.9 : 1) - distance(b) * (bMatch ? 0.9 : 1);
