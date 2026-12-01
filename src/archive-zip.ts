@@ -16,9 +16,7 @@ export const assetRoot = () => join(process.env.UPLOADS_DIR || dataPath('uploads
 export const assetId = /^[a-f0-9]{64}\.(?:png|jpe?g|webp|gif|pdf)$/;
 const MB = 1024 * 1024;
 
-async function saveAsset(bytes: Buffer, name: string) {
-  const id =
-    createHash('sha256').update(bytes).digest('hex') + '.' + name.split('.').pop()!.toLowerCase();
+async function saveAsset(bytes: Buffer, id: string) {
   const dir = assetRoot();
   await mkdir(dir, { recursive: true });
   const temp = join(dir, randomUUID() + '.tmp');
@@ -36,7 +34,6 @@ async function saveAsset(bytes: Buffer, name: string) {
   } finally {
     await rm(temp, { force: true });
   }
-  return id;
 }
 
 type Row = Record<string, unknown>;
@@ -78,7 +75,7 @@ function messagesWithFiles(value: unknown): Array<{ message: Row; refs: unknown[
   });
 }
 
-export async function readExportZip(path: string, signal?: AbortSignal) {
+export async function readExportZip(path: string, signal?: AbortSignal, persistAssets = true) {
   const zip = await openPromise(path, { autoClose: false });
   const inputs: Array<{ name: string; items: unknown[] }> = [];
   const lookup = new Map<string, Entry | null>();
@@ -169,7 +166,12 @@ export async function readExportZip(path: string, signal?: AbortSignal) {
             if (!entry) continue;
             let id = saved.get(entry);
             if (!id) {
-              id = await saveAsset(await read(entry, 32 * MB), entry.fileName);
+              const bytes = await read(entry, 32 * MB);
+              id =
+                createHash('sha256').update(bytes).digest('hex') +
+                '.' +
+                entry.fileName.split('.').pop()!.toLowerCase();
+              if (persistAssets) await saveAsset(bytes, id);
               saved.set(entry, id);
             }
             ids.add(id);

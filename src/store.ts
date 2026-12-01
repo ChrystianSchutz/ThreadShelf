@@ -1316,6 +1316,26 @@ export const listSourceFilesInCollection = async (
   }
 };
 
+// A saved thread can already exist while its chunks are pending or empty.
+export async function listImportSourceFiles(collection: string): Promise<string[]> {
+  const sources = new Set(await listSourceFilesInCollection(collection, true));
+  const table = await openTable(THREADS_TABLE);
+  if (table) {
+    const { fields } = await table.schema();
+    let where = `collection = '${escapeSqlString(collection)}'`;
+    if (fields.some((field) => field.name === 'indexPending'))
+      where += " AND indexPending NOT IN ('delete', 'reset')";
+    for await (const batch of table
+      .query()
+      .where(where)
+      .select(['sourceFile'])
+      .limit(Number.MAX_SAFE_INTEGER)) {
+      for (const row of batch) if (row.sourceFile) sources.add(row.sourceFile as string);
+    }
+  }
+  return [...sources];
+}
+
 export interface CollectionStats {
   readonly collection: string;
   readonly files: number;
