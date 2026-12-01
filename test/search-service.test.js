@@ -42,6 +42,9 @@ describe('cross-collection search ranking', () => {
     'getAllCollections',
     'ECONNREFUSED',
     'TypeError: x is not a function',
+    'connect ECONNREFUSED 127.0.0.1:5432',
+    'npm ERR! code ERESOLVE',
+    '"exact log excerpt"',
   ]) {
     it(`retains exact-match priority for ${query}`, () => {
       const rows = [result('relevant context', 0.05), result('Log: ' + query.toLowerCase(), 0.6)];

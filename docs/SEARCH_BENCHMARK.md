@@ -50,7 +50,7 @@ npm run bench:search -- --write-baseline
 On the 40-conversation corpus, keyword boost discounts cosine distance by 10%
 for a chunk containing the full query. Exact matches still take priority for a
 code-like token (such as a filename, version, camel-case symbol or uppercase error code)
-and for messages with an error or exception prefix such as `TypeError:`.
+and for quoted queries and diagnostics such as `TypeError:`, `ECONNREFUSED` or `npm ERR!`.
 The same ranking applies within one collection and across collections.
 
 | Keyword boost on the same 20 queries | Before | After |
