@@ -1541,6 +1541,7 @@ export const listSourceFilesInCollection = async (
 
 // A saved thread can already exist while its chunks are pending or empty.
 export async function listImportSourceFiles(collection: string): Promise<string[]> {
+  if (!db && !existsSync(DB_PATH)) return [];
   const sources = new Set(await listSourceFilesInCollection(collection, true));
   const table = await openTable(THREADS_TABLE);
   if (table) {

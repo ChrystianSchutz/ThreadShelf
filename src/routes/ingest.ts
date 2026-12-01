@@ -9,7 +9,13 @@ import { randomUUID, createHash } from 'crypto';
 import { readFile } from 'node:fs/promises';
 import { requireLoopback } from './loopback.js';
 import { parseConversationGroups } from '../parser.js';
-import { replaceImportedFiles } from '../store.js';
+import {
+  AmbiguousRestoredSourceError,
+  listImportSourceFiles,
+  replaceImportedFiles,
+  resolveImportedSources,
+  type ImportedFile,
+} from '../store.js';
 import { dataPath } from '../paths.js';
 import {
   chooseExportFiles,
@@ -19,7 +25,6 @@ import {
   listPreviewFiles,
   readImportFile,
 } from '../ingest.js';
-import { listImportSourceFiles } from '../store.js';
 import {
   ValidationError,
   normalizeCollectionName,
@@ -195,9 +200,15 @@ interface PreviewInput {
 async function previewFiles(
   inputs: PreviewInput[],
   selected: Set<string>,
-  known: Set<string>,
+  collection: string,
+  clearFirst: boolean,
   signal: AbortSignal,
 ) {
+  const sources = collection === 'all' ? [] : await listImportSourceFiles(collection);
+  const known = new Set(sources.map(canonicalSourcePath));
+  const checkRestored = sources.some((source) => source.startsWith('archive://'));
+  const candidates: ImportedFile[] = [];
+  const candidateEntries: { status: string }[] = [];
   const entries = [];
   for (const { name, path, sourceFile } of inputs) {
     signal.throwIfAborted();
@@ -229,14 +240,19 @@ async function previewFiles(
       const reason = parsed.error?.startsWith('Invalid JSON:')
         ? 'Invalid JSON'
         : parsed.error || (!conversations ? 'No readable conversations.' : undefined);
-      entries.push({
+      const entry = {
         name,
         status,
         conversations,
         provider,
         reason,
         skippedEntries: ignoredEntries.length,
-      });
+      };
+      entries.push(entry);
+      if (checkRestored && !parsed.error && conversations) {
+        candidates.push({ sourceFile, provider, conversations: parsed.conversations });
+        candidateEntries.push(entry);
+      }
     } catch (error) {
       signal.throwIfAborted();
       entries.push({
@@ -247,14 +263,29 @@ async function previewFiles(
       });
     }
   }
-  return entries;
+  // Match the whole batch, as ingest does. Two copies of a moved export can
+  // be ambiguous even when each looks like a unique match on its own.
+  if (candidates.length) {
+    signal.throwIfAborted();
+    const resolved = await resolveImportedSources(collection, candidates, clearFirst);
+    for (const [i, file] of resolved.entries()) {
+      const original = candidates[i]!;
+      if (file.sourceFile !== original.sourceFile) {
+        candidateEntries[i]!.status = 'reindex';
+        known.add(canonicalSourcePath(original.sourceFile));
+      }
+    }
+  }
+  return { entries, known };
 }
 
 router.get('/api/ingest-preview', requireLoopback, requireLocalPreview, async (req, res) => {
   const folderPath = req.query.folderPath;
   let collection: string;
+  let clearFirst: boolean;
   try {
     collection = normalizeCollectionSelector(req.query.collection);
+    clearFirst = normalizeBoolean(req.query.clearFirst, { field: 'clearFirst' });
   } catch (e) {
     if (e instanceof ValidationError) {
       return res.status(400).json({ error: e.message, field: e.field });
@@ -272,24 +303,29 @@ router.get('/api/ingest-preview', requireLoopback, requireLocalPreview, async (r
   try {
     const { signal } = abortOnDisconnect(req, res);
     const { files, entries: folderEntries } = await listPreviewFiles(folderPath, signal);
-    const existingFiles = collection === 'all' ? [] : await listImportSourceFiles(collection);
-    const existingPaths = new Set(existingFiles.map(canonicalSourcePath));
-    const duplicates = files
-      .map((filePath) => ({
-        sourceFile: filePath,
-        name: basename(filePath),
-        canonicalPath: canonicalSourcePath(filePath),
-      }))
-      .filter((file) => existingPaths.has(file.canonicalPath));
-
     const inputs = folderEntries.map(({ relativePath, fullPath }) => ({
       name: relativePath,
       path: fullPath,
       sourceFile: fullPath,
     }));
-    const entries = await previewFiles(inputs, new Set(files), existingPaths, signal);
+    const { entries, known } = await previewFiles(
+      inputs,
+      new Set(files),
+      collection,
+      clearFirst,
+      signal,
+    );
+    const duplicates = files
+      .map((sourceFile) => ({
+        sourceFile,
+        name: basename(sourceFile),
+        canonicalPath: canonicalSourcePath(sourceFile),
+      }))
+      .filter((file) => known.has(file.canonicalPath));
     res.json({ collection, files, duplicates, entries });
   } catch (e) {
+    if (e instanceof AmbiguousRestoredSourceError)
+      return res.status(409).json({ error: e.message });
     if (!isAbortError(e) && !res.destroyed)
       res
         .status(500)
@@ -315,7 +351,7 @@ router.post(
         files,
         tryNormalizeCollectionName(req.body?.collectionName),
       );
-      const known = new Set((await listImportSourceFiles(collectionName)).map(canonicalSourcePath));
+      const clearFirst = normalizeBoolean(req.body?.clearFirst, { field: 'clearFirst' });
       const inputs: PreviewInput[] = [];
       // The upload route overwrites matching paths, then indexes the whole collection folder.
       // Model that view in memory without touching the actual upload destinations.
@@ -352,8 +388,13 @@ router.post(
       inputs.push(...candidates.filter((item) => item.path === item.sourceFile));
       res.json({
         collection: collectionName,
-        entries: await previewFiles(inputs, selected, known, signal),
+        entries: (await previewFiles(inputs, selected, collectionName, clearFirst, signal)).entries,
       });
+    } catch (error) {
+      if (error instanceof AmbiguousRestoredSourceError)
+        return res.status(409).json({ error: error.message });
+      if (error instanceof ValidationError) return res.status(400).json({ error: error.message });
+      throw error;
     } finally {
       await rm(staging, { recursive: true, force: true, maxRetries: 3 });
     }

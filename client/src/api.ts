@@ -552,18 +552,22 @@ export const api = {
     });
   },
 
-  ingestPreview(folderPath: string, collection: string, signal?: AbortSignal) {
+  ingestPreview(folderPath: string, collection: string, signal?: AbortSignal, clearFirst = false) {
     return request<{
       collection: string;
       files: string[];
       duplicates: Array<{ sourceFile: string; name: string; canonicalPath: string }>;
       entries: FilePreview[];
-    }>(buildUrl('/api/ingest-preview', { folderPath, collection }), { signal });
+    }>(
+      buildUrl('/api/ingest-preview', { folderPath, collection, clearFirst: String(clearFirst) }),
+      { signal },
+    );
   },
 
-  previewUpload(files: File[], collection: string, signal: AbortSignal) {
+  previewUpload(files: File[], collection: string, signal: AbortSignal, clearFirst = false) {
     const body = new FormData();
     body.append('collectionName', collection);
+    body.append('clearFirst', String(clearFirst));
     for (const file of files) body.append(file.webkitRelativePath || file.name, file);
     return request<{ collection: string; entries: FilePreview[] }>('/api/ingest-preview-upload', {
       method: 'POST',

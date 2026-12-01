@@ -218,9 +218,11 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
           }));
         const entries = uploadFiles
           ? supported.length
-            ? (await api.previewUpload(supported, uploadCollection, controller.signal)).entries
+            ? (await api.previewUpload(supported, uploadCollection, controller.signal, clearFirst))
+                .entries
             : []
-          : (await api.ingestPreview(previewPath, targetColl, controller.signal)).entries;
+          : (await api.ingestPreview(previewPath, targetColl, controller.signal, clearFirst))
+              .entries;
         if (controller.signal.aborted) return;
         setPreview([...entries, ...skipped]);
         const total = entries.length + skipped.length;
@@ -232,7 +234,15 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
     }
     void inspect();
     return () => controller.abort();
-  }, [uploadFiles, supported, previewPath, previewRevision, targetColl, uploadCollection]);
+  }, [
+    uploadFiles,
+    supported,
+    previewPath,
+    previewRevision,
+    targetColl,
+    uploadCollection,
+    clearFirst,
+  ]);
 
   const onUsePath = () => {
     setUploadFiles(null);
