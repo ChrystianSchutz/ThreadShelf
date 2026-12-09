@@ -1,6 +1,7 @@
 {
   "name": "threadshelf",
   "version": "1.5.0",
+  "mcpName": "io.github.ChrystianSchutz/threadshelf",
   "description": "Local semantic search, backup, and RAG for your AI chats — ChatGPT, Claude, Google AI Studio, OpenRouter, LM Studio, and Grok — searchable from a web UI, HTTP API, or MCP",
   "license": "MIT",
   "type": "module",
