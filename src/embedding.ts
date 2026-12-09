@@ -33,11 +33,35 @@ const loadPipeline = async (): Promise<Pipeline> => {
   })) as Pipeline;
 };
 
-export const createEmbedder = (load: () => Promise<Pipeline>) => {
+// On Windows, a model file that another process is downloading into the same
+// cache (the server and the MCP server on first run) cannot be renamed into
+// place, which fails with EPERM/EBUSY/EACCES. The other process usually finishes
+// the file, so a short retry loads the cached copy.
+const isFileLockError = (error: unknown): boolean =>
+  ['EPERM', 'EBUSY', 'EACCES'].includes(String((error as { code?: unknown })?.code));
+
+const loadWithRetry = async (
+  load: () => Promise<Pipeline>,
+  retryDelaysMs: readonly number[],
+): Promise<Pipeline> => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await load();
+    } catch (error) {
+      if (attempt >= retryDelaysMs.length || !isFileLockError(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+    }
+  }
+};
+
+export const createEmbedder = (
+  load: () => Promise<Pipeline>,
+  { retryDelaysMs = [500, 2000, 5000] }: { retryDelaysMs?: readonly number[] } = {},
+) => {
   let pipeline: Promise<Pipeline> | undefined;
   return async (texts: string[]): Promise<number[][]> => {
     if (texts.length === 0) return [];
-    pipeline ??= load().catch((error) => {
+    pipeline ??= loadWithRetry(load, retryDelaysMs).catch((error) => {
       pipeline = undefined;
       throw error;
     });

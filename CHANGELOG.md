@@ -36,6 +36,8 @@ All notable changes to ThreadShelf are documented here.
 - Backups of sources that hold conversations from more than one provider now
   verify and restore.
 - Google AI Studio turns with both text and an image keep the image.
+- On Windows, the first search no longer fails when two ThreadShelf processes
+  download the search model into the same cache at once.
 - Codex and Claude Code transcripts no longer attribute injected context or
   command output to you.
 - The docs now start the MCP server with `npx threadshelf mcp` (there is no
