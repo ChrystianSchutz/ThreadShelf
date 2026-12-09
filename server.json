@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ChrystianSchutz/threadshelf",
+  "title": "ThreadShelf",
+  "description": "Search your ChatGPT, Claude, Gemini, Grok, Codex and Claude Code history locally.",
+  "repository": {
+    "url": "https://github.com/ChrystianSchutz/ThreadShelf",
+    "source": "github"
+  },
+  "websiteUrl": "https://chrystianschutz.github.io/ThreadShelf/",
+  "version": "1.5.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "threadshelf",
+      "version": "1.5.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "THREADSHELF_DATA_DIR",
+          "description": "Optional folder that holds your ThreadShelf library.",
+          "isRequired": false,
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

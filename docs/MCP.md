@@ -11,8 +11,9 @@ MCP is useful when you want Cursor, Claude Desktop, or another MCP-aware client 
 - Language: TypeScript
 - License: MIT
 - Runtime: Node.js 20.19+
-- Install: clone the repository and run `npm ci`
-- Start: `npm run mcp`
+- Install: npm package `threadshelf` (no clone needed), or `npm ci` in a clone
+- Start: `npx -y threadshelf mcp`, or `npm run mcp` from a clone
+- MCP Registry name: `io.github.ChrystianSchutz/threadshelf`
 - Data location: local LanceDB / ThreadShelf archive
 - Network service required for archive search: no
 - MCP tools: 9
@@ -51,6 +52,16 @@ compatibility, and negotiates `2025-03-26` or `2025-06-18` when a client request
 one of those versions during `initialize`.
 
 ## Install and start
+
+With Node.js 20.19+ installed, no clone is needed:
+
+```bash
+npx -y threadshelf mcp
+```
+
+It reads the same library as `npx threadshelf` (the web app). Set
+`THREADSHELF_DATA_DIR` if your library lives in another folder. ThreadShelf is
+listed in the official MCP Registry as `io.github.ChrystianSchutz/threadshelf`.
 
 From a clean clone:
 
@@ -104,7 +115,21 @@ Use your real local paths.
 
 ## Example MCP Config Shape
 
-Different clients use slightly different config files, but the shape usually looks like this:
+Different clients use slightly different config files, but the shape usually looks like this.
+With the npm package:
+
+```json
+{
+  "mcpServers": {
+    "threadshelf": {
+      "command": "npx",
+      "args": ["-y", "threadshelf", "mcp"]
+    }
+  }
+}
+```
+
+From a clone:
 
 ```json
 {

@@ -2,6 +2,45 @@
 
 All notable changes to ThreadShelf are documented here.
 
+## 1.5.0 — 2026-12-09
+
+### Added
+
+- **Bring your whole history.** Drop an official ChatGPT or Claude ZIP (split
+  ChatGPT exports and Claude project conversations included) or a Google AI
+  Studio Drive ZIP on **Add data**. Linked images and PDFs open beside the turn.
+- **Import preview.** See the provider, conversation count and whether each file
+  is new or will be re-indexed before anything is saved.
+- **Codex and Claude Code sessions.** Connect `~/.codex/sessions` or
+  `~/.claude/projects`, preview, import, and keep the collection updated while
+  ThreadShelf runs. Tool calls and tool output stay out of the archive.
+- **Portable library backup.** **Settings → Library backup** downloads one file
+  with conversations, continuations, attachments, master prompts, pins and
+  bookmarks. `npx threadshelf backup verify <file>` checks it,
+  `npx threadshelf restore <file> <dir>` rebuilds it on another computer, and a
+  later re-import of the original export keeps links and local replies.
+- **One-click OpenRouter capture** bookmarklet, **Ask the archive** with
+  numbered sources, passage bookmarks, and opt-in **web research** through your
+  own Exa, Firecrawl or Perplexity key.
+- **MCP Registry metadata** (`server.json`). MCP clients start the server with
+  `npx -y threadshelf mcp`, no clone needed.
+
+### Changed
+
+- **Search ranking** keeps exact phrases, identifiers, error messages and
+  quoted literals near the top while semantic matches still count.
+
+### Fixed
+
+- Importing a folder by path works only from this computer.
+- Backups of sources that hold conversations from more than one provider now
+  verify and restore.
+- Google AI Studio turns with both text and an image keep the image.
+- Codex and Claude Code transcripts no longer attribute injected context or
+  command output to you.
+- The docs now start the MCP server with `npx threadshelf mcp` (there is no
+  `threadshelf-mcp` package on npm).
+
 ## 1.4.1 — 2026-10-28
 
 ### Fixed

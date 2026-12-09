@@ -6,6 +6,7 @@
 [![Node.js 20.19+](https://img.shields.io/badge/Node.js-20.19%2B-339933?logo=nodedotjs&logoColor=white)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Local-first](https://img.shields.io/badge/data_path-local--first-0f766e)](#privacy-boundary)
+[![ChrystianSchutz/ThreadShelf MCP server](https://glama.ai/mcp/servers/ChrystianSchutz/ThreadShelf/badges/score.svg)](https://glama.ai/mcp/servers/ChrystianSchutz/ThreadShelf)
 
 One private workspace across **ChatGPT, Claude, Google AI Studio, OpenRouter,
 LM Studio, Grok, Codex, and Claude Code**. Search old conversations by meaning, reopen the complete
