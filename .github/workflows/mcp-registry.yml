@@ -1,0 +1,100 @@
+name: Publish to MCP Registry
+
+# Publishes server.json to the official MCP Registry once the npm package is
+# live. Runs after the npm publish job on a release tag, or by hand for a
+# version that is already on npm. GitHub Actions OIDC proves that this
+# repository owns the io.github.<owner>/* namespace, so no token or login is
+# stored anywhere.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Release tag to publish, for example v1.5.0'
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Release tag to publish, for example v1.5.0'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-registry:
+    name: Publish server.json
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_REF: ${{ inputs.ref }}
+      # Newest stable mcp-publisher; the checksum comes from the release's
+      # registry_<version>_checksums.txt.
+      MCP_PUBLISHER_VERSION: v1.8.23
+      MCP_PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
+
+    steps:
+      - name: Check the release tag
+        run: |
+          if ! printf '%s' "$RELEASE_REF" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Expected a release tag like v1.5.0, got: $RELEASE_REF" >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Check server.json against package.json
+        run: |
+          node -e '
+            const pkg = require("./package.json");
+            const server = require("./server.json");
+            const tag = process.env.RELEASE_REF.slice(1);
+            const problems = [];
+            if (pkg.version !== tag) problems.push(`package.json version ${pkg.version} != tag ${tag}`);
+            if (server.version !== tag) problems.push(`server.json version ${server.version} != tag ${tag}`);
+            if (pkg.mcpName !== server.name) problems.push(`mcpName ${pkg.mcpName} != server.json name ${server.name}`);
+            for (const p of server.packages ?? []) {
+              if (p.identifier === pkg.name && p.version !== tag) problems.push(`server.json package version ${p.version} != tag ${tag}`);
+            }
+            if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
+          '
+
+      # The registry checks mcpName in the published npm package, and a fresh
+      # npm release can take a few minutes to become visible.
+      - name: Wait until the npm package is visible
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="${RELEASE_REF#v}"
+          expected="$(node -p "require('./package.json').mcpName")"
+          for attempt in $(seq 1 30); do
+            found="$(npm view "$name@$version" mcpName 2>/dev/null || true)"
+            if [ "$found" = "$expected" ]; then
+              echo "$name@$version is on npm with mcpName $found"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "$name@$version with mcpName $expected did not appear on npm within 15 minutes" >&2
+          exit 1
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Log in with GitHub Actions OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish
+        run: ./mcp-publisher publish

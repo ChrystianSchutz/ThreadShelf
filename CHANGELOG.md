@@ -2,6 +2,13 @@
 
 All notable changes to ThreadShelf are documented here.
 
+## Unreleased
+
+### Changed
+
+- Each release is listed in the official MCP Registry automatically after npm
+  publishes it.
+
 ## 1.5.0 — 2026-12-09
 
 ### Added
