@@ -176,7 +176,7 @@ const requireLocalPreview: RequestHandler = (req, res, next) => {
     }
   }
   if (!allowed || req.get('Sec-Fetch-Mode') === 'no-cors') {
-    res.status(403).json({ error: 'Import preview requires a local request.' });
+    res.status(403).json({ error: 'Reading a folder on this computer requires a local request.' });
     return;
   }
   next();
@@ -562,7 +562,7 @@ router.post('/api/ingest-upload-progress', upload.any(), async (req, res) => {
   }
 });
 
-router.post('/api/ingest-progress', async (req, res) => {
+router.post('/api/ingest-progress', requireLoopback, requireLocalPreview, async (req, res) => {
   const folderPath = req.body?.folderPath;
   let clearFirst: boolean;
   try {
