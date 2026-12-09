@@ -182,6 +182,8 @@ export class AgentSource {
       signal.throwIfAborted();
       for (const file of result.files) job.stamps.set(relative(job.root, file), pending.get(file)!);
       failed += result.errors.length;
+      // Local server log only: says which session file failed and why.
+      for (const error of result.errors) console.warn(`[agent-sources:${this.id}] ${error}`);
       if (job.watching)
         await this.save(configPath(this.id) + '.checkpoint', {
           token: job.token,
