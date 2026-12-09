@@ -19,9 +19,9 @@ describe('cross-collection search ranking', () => {
     );
   });
 
-  it('keeps exact phrase matches boosted after collections are merged', () => {
+  it('favours an exact phrase when semantic distances are close', () => {
     const rows = [
-      result('semantically near result', 0.05),
+      result('semantically near result', 0.46),
       result('A farther EXACT PHRASE match', 0.5),
     ];
     rows.sort(searchResultComparator('exact phrase', true));
@@ -29,6 +29,34 @@ describe('cross-collection search ranking', () => {
       rows.map((row) => row.document),
       ['A farther EXACT PHRASE match', 'semantically near result'],
     );
+  });
+
+  it('keeps a stronger semantic answer ahead of a loosely related phrase mention', () => {
+    const rows = [result('Excerpt: reset the queue', 0.55), result('Restart pending jobs', 0.12)];
+    rows.sort(searchResultComparator('reset the queue', true));
+    assert.strictEqual(rows[0].document, 'Restart pending jobs');
+  });
+
+  for (const query of [
+    'E_JOB_42',
+    'getAllCollections',
+    'ECONNREFUSED',
+    'TypeError: x is not a function',
+    'connect ECONNREFUSED 127.0.0.1:5432',
+    'npm ERR! code ERESOLVE',
+    '"exact log excerpt"',
+  ]) {
+    it(`retains exact-match priority for ${query}`, () => {
+      const rows = [result('relevant context', 0.05), result('Log: ' + query.toLowerCase(), 0.6)];
+      rows.sort(searchResultComparator(query, true));
+      assert.strictEqual(rows[0].document, 'Log: ' + query.toLowerCase());
+    });
+  }
+
+  it('does not prioritize an ordinary sentence with punctuation as a code literal', () => {
+    const rows = [result('cache settings', 0.1), result('See also Cache: how to refresh?', 0.8)];
+    rows.sort(searchResultComparator('Cache: how to refresh?', true));
+    assert.strictEqual(rows[0].document, 'cache settings');
   });
 
   it('uses distance as the tie-breaker between equally boosted results', () => {

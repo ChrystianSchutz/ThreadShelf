@@ -30,8 +30,8 @@ describe('API E2E smoke', () => {
         ]);
 
         const ingestResult = await ingestViaNdjson(ctx.baseUrl, exportsDir, 'e2e_fixture', false);
-        assert.strictEqual(ingestResult.files.length, 6);
-        assert.strictEqual(ingestResult.conversations, 6);
+        assert.strictEqual(ingestResult.files.length, 8);
+        assert.strictEqual(ingestResult.conversations, 8);
         assert.strictEqual(ingestResult.errors.length, 0);
         assert.ok(ingestResult.ingested >= 8);
         const schema = await (await database.openTable('e2e_fixture')).schema();
@@ -41,13 +41,13 @@ describe('API E2E smoke', () => {
         assert.strictEqual(statsRes.ok, true);
         const stats = await statsRes.json();
         assert.strictEqual(stats.collection, 'e2e_fixture');
-        assert.strictEqual(stats.files, 6);
+        assert.strictEqual(stats.files, 8);
         assert.ok(stats.chunks >= 8);
         assert.ok(stats.roles.user > 0);
         assert.ok(stats.roles.ai > 0);
 
         const secondIngest = await ingestViaNdjson(ctx.baseUrl, exportsDir, 'e2e_fixture', false);
-        assert.strictEqual(secondIngest.files.length, 6);
+        assert.strictEqual(secondIngest.files.length, 8);
         assert.strictEqual(secondIngest.errors.length, 0);
         const dedupStatsRes = await fetch(`${ctx.baseUrl}/api/collections/e2e_fixture/stats`);
         assert.strictEqual(dedupStatsRes.ok, true);
@@ -132,8 +132,8 @@ describe('API E2E smoke', () => {
         assert.strictEqual(insightsRes.ok, true);
         const insights = await insightsRes.json();
         assert.strictEqual(insights.collection, 'e2e_fixture');
-        assert.strictEqual(insights.totals.files, 6);
-        assert.strictEqual(insights.totals.conversations, 6);
+        assert.strictEqual(insights.totals.files, 8);
+        assert.strictEqual(insights.totals.conversations, 8);
         assert.ok(insights.totals.turns > 0);
         assert.ok(insights.totals.chunks >= 8);
         assert.ok(insights.providers.length >= 4);

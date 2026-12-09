@@ -7,12 +7,19 @@ import { listCollections, dropCollection } from '../store.js';
 // pollute) the real registry file in the repo/app directory.
 const COLLECTIONS_FILE = process.env.COLLECTIONS_PATH || dataPath('collections');
 
-export const readManualCollections = async (): Promise<string[]> => {
+export const readManualCollections = async (strict = false): Promise<string[]> => {
   try {
     const raw = await readFile(COLLECTIONS_FILE, 'utf-8');
     const data = JSON.parse(raw) as { collections?: unknown };
+    if (
+      strict &&
+      (!Array.isArray(data.collections) ||
+        !data.collections.every((name) => typeof name === 'string'))
+    )
+      throw new Error('Invalid collection registry');
     return Array.isArray(data.collections) ? (data.collections as string[]) : [];
-  } catch {
+  } catch (err) {
+    if (strict && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     return [];
   }
 };
@@ -21,10 +28,10 @@ export const writeManualCollections = async (collections: string[]): Promise<voi
   await writeFile(COLLECTIONS_FILE, JSON.stringify({ collections }, null, 2));
 };
 
-export const getAllCollections = async (): Promise<string[]> => {
+export const getAllCollections = async (strict = false): Promise<string[]> => {
   const [tableCollections, manualCollections] = await Promise.all([
-    listCollections(),
-    readManualCollections(),
+    listCollections(strict),
+    readManualCollections(strict),
   ]);
   return [...new Set([...tableCollections, ...manualCollections, 'chunks'])].sort();
 };

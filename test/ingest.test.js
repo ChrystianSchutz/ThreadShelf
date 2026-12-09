@@ -71,7 +71,9 @@ describe('listExportFiles', () => {
       const files = await listExportFiles(exportsDir);
       const normalized = files.map((file) => file.replace(/\\/g, '/')).sort();
 
-      assert.strictEqual(normalized.length, 6);
+      assert.strictEqual(normalized.length, 8);
+      assert.ok(normalized.some((file) => file.endsWith('/codex/conversation.jsonl')));
+      assert.ok(normalized.some((file) => file.endsWith('/claude-code/conversation.jsonl')));
       assert.ok(normalized.some((file) => file.endsWith('/gemini/conversation.json')));
       assert.ok(normalized.some((file) => file.endsWith('/claude/conversation.json')));
       assert.ok(normalized.some((file) => file.endsWith('/chatgpt/conversation.json')));

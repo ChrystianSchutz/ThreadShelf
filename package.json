@@ -1,6 +1,6 @@
 {
   "name": "threadshelf",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Local semantic search, backup, and RAG for your AI chats — ChatGPT, Claude, Google AI Studio, OpenRouter, LM Studio, and Grok — searchable from a web UI, HTTP API, or MCP",
   "license": "MIT",
   "type": "module",
@@ -36,9 +36,11 @@
     "dist/",
     "public/",
     "scripts/openrouter-export-all.js",
+    "scripts/openrouter-capture-wrapper.js",
     "scripts/openrouter-export-browser.js",
     "README.md",
     "CHANGELOG.md",
+    "server.json",
     "LICENSE",
     "SECURITY.md"
   ],
@@ -83,7 +85,8 @@
     "@huggingface/transformers": "^4.2.0",
     "@lancedb/lancedb": "^0.29.0",
     "express": "^5.2.1",
-    "multer": "^2.2.0"
+    "multer": "^2.2.0",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -91,6 +94,7 @@
     "@types/express": "^5.0.6",
     "@types/multer": "^2.1.0",
     "@types/node": "^26.1.2",
+    "@types/yauzl": "3.4.0",
     "eslint": "^10.5.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",

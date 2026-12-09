@@ -52,6 +52,7 @@ src/                Server + core logic (TypeScript, ESM, run via tsx)
   model-label.ts    Portable model labels (strip private local filesystem prefixes)
   ingest.ts         Parse -> chunk -> embed -> store pipeline
   watch.ts          Watch-folder mode (fs.watch + debounced re-ingest)
+  agent-sources.ts  Opt-in Codex/Claude source discovery, import and durable subscriptions
   store.ts          LanceDB access
   validation.ts     Turn/types + input validation
   routes/           HTTP routes (health, search, thread, collections, files, ingest, insights)
@@ -219,7 +220,7 @@ stored thread -> generation registry -> llama.cpp (local) OR Strata (local, exte
   cancellation leave the old collection intact and return
   `replacementSkipped: true`. This staging uses memory proportional to the folder.
 - Supported providers live in `src/parser.ts` (`detectProvider`): `google-ai-studio`,
-  `anthropic`, `openai`, `openrouter`, `lm-studio`, `grok`. Adding a provider = add a detector + a
+  `anthropic`, `openai`, `openrouter`, `lm-studio`, `grok`, `codex` and `claude-code`. Adding a provider = add a detector + a
   `build…Conversations` function + a fixture + tests.
 
 ## Privacy & git hygiene (important)
@@ -320,7 +321,7 @@ operations. All server test helpers must set `OBSIDIAN_CONFIG_PATH` to isolated
 temp storage; tests must never connect to the developer's real vault. See
 `docs/OBSIDIAN.md` for bounds and limitations.
 
-Three, all opt-in and none of them carrying chat content:
+External services and their data boundaries:
 
 1. **OpenRouter** — the only surface that sends conversation text off-device.
 2. **GitHub Releases** (`ggml-org/llama.cpp`) — release metadata; archives only
@@ -328,7 +329,8 @@ Three, all opt-in and none of them carrying chat content:
    Upstream's `/releases/latest` points at a semver release with no binaries, so
    `resolveLlamaRelease` follows the `nightly-tag.txt` pointer to the real
    `bNNNNN` build. `GITHUB_TOKEN` raises the anonymous rate limit.
-3. **Hugging Face Hub** — catalog metadata and GGUF downloads. The public API
+3. **Exa, Firecrawl and Perplexity** receive only an explicitly submitted web search query. The archive question workflow always uses local llama.cpp.
+4. **Hugging Face Hub** — catalog metadata and GGUF downloads. The public API
    needs no token; `HF_TOKEN` is only required for *gated* repositories, which
    are detected up front and marked in the UI. Every file is verified against the
    LFS `oid` (its SHA-256) before it is moved into place.
@@ -381,6 +383,12 @@ starts it with no clone and no build.
 
 When you finish a task, update this file if you changed commands, layout, or
 conventions.
+
+## Archive workflows
+
+`npx threadshelf backup verify <file>` checks portable library backups locally using the same validation as restore. Both commands read at most 512 MiB of uncompressed JSON. Verification only reads the backup.
+
+See `docs/ARCHIVE_WORKFLOWS.md` for the ZIP/JSONL intake, browser capture, portable backup/restore and opt-in web research. Only explicitly typed web queries go to Exa, Firecrawl or Perplexity. `npx threadshelf restore <backup> <new-directory>` rebuilds an isolated library. Keep capture, backup, attachment and web-search tests synthetic.
 
 ## Vision runtime
 

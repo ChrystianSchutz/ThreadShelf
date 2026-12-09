@@ -1,9 +1,11 @@
-import { useState, useRef, useMemo, useCallback } from 'react';
+import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import type { FilePreview, IngestProgress, IngestStreamEvent, StatusMessage } from '../types';
 import { Icons } from '../icons';
 import { api } from '../api';
 import { collLabel, fmtTime, isPotentialExport } from '../utils';
 import { NewCollectionModal } from './NewCollectionModal';
+import { CaptureBookmark } from './CaptureBookmark';
+import { AgentSourcesPanel } from './AgentSourcesPanel';
 
 function formatProgressStep(event: IngestStreamEvent): string {
   const total = event.totalFiles || 1;
@@ -35,6 +37,9 @@ function progressFromEvent(event: IngestStreamEvent): IngestProgress {
 
 function formatCompletedMessage(event: IngestStreamEvent): string {
   const result = event.result;
+  if (result?.replacementBlocked) return result.replacementBlocked;
+  if (result?.replacementSkipped && result.errors?.length)
+    return 'Nothing was saved. The existing collection was kept. ' + result.errors[0];
   if (result?.replacementSkipped)
     return 'Nothing was saved. The existing collection was kept because the folder contains empty or invalid exports, or no conversations. Fix the exports and retry.';
   const fileCount = result?.files?.length ?? 0;
@@ -44,7 +49,10 @@ function formatCompletedMessage(event: IngestStreamEvent): string {
   const summary = `Indexed ${conversations} conversations as ${result?.ingested ?? 0} chunks from ${fileCount} files in ${fmtTime(result?.elapsedMs ?? 0)}.`;
   return errorCount
     ? `${summary} ${errorCount} file${errorCount === 1 ? '' : 's'} failed.`
-    : summary;
+    : summary +
+        (result?.ignoredEntries?.length
+          ? ` Skipped ${result.ignoredEntries.length} unrelated ZIP entries: ${result.ignoredEntries.slice(0, 6).join(', ')}.`
+          : '');
 }
 
 interface IndexingViewProps {
@@ -120,6 +128,9 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
   const [path, setPath] = useState('');
   const [uploadFiles, setUploadFiles] = useState<RelativeFile[] | null>(null);
   const [pickedLabel, setPickedLabel] = useState('');
+  const [visibleRows, setVisibleRows] = useState(60);
+  const [previewPath, setPreviewPath] = useState('');
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [clearFirst, setClearFirst] = useState(false);
   const [targetColl, setTargetColl] = useState(collections.find((c) => c !== 'all') ?? 'chunks');
   const [running, setRunning] = useState(false);
@@ -151,20 +162,10 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
   const applyPickedFiles = useCallback((files: readonly RelativeFile[]) => {
     if (!files.length) return;
 
+    setPath('');
+    setPreviewPath('');
+    setPreview(null);
     setUploadFiles([...files]);
-    const first = relativePathOf(files[0]!).replace(/\\/g, '/');
-    const folder = first.split('/')[0] ?? 'folder';
-    const sup = files.filter((f) => isPotentialExport(relativePathOf(f)));
-    setPickedLabel(`${sup.length} files from "${folder}"`);
-    setPreview(
-      files.map((f) => {
-        const relPath = relativePathOf(f);
-        return {
-          name: relPath.replace(/\\/g, '/').split('/').pop() ?? '',
-          ok: isPotentialExport(relPath),
-        };
-      }),
-    );
   }, []);
 
   const onPickFolder = useCallback(() => {
@@ -198,41 +199,62 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
     [applyPickedFiles],
   );
 
-  const onUsePath = useCallback(async () => {
-    if (!path.trim()) return;
-    setPickedLabel('Checking…');
-    try {
-      const d = await api.ingestPreview(path, targetColl);
-      const duplicatePaths = new Set(d.duplicates.map((item) => item.sourceFile));
-      setPickedLabel(
-        `${d.files.length} export files found${
-          duplicatePaths.size ? `, ${duplicatePaths.size} will be re-indexed` : ''
-        }`,
-      );
-      setPreview(
-        d.files.map((f) => {
-          const name = String(f).replace(/\\/g, '/').split('/').pop() ?? '';
-          return {
-            name,
-            ok: true,
-            note: duplicatePaths.has(f) ? 're-index' : '',
-          };
-        }),
-      );
-    } catch (e) {
-      setPickedLabel(`Error: ${e instanceof Error ? e.message : 'Unknown'}`);
+  const firstPath = uploadFiles?.length ? relativePathOf(uploadFiles[0]!).replace(/\\/g, '/') : '';
+  const uploadCollection =
+    targetColl === 'chunks' && firstPath.includes('/') ? firstPath.split('/')[0]! : targetColl;
+  useEffect(() => {
+    if (!uploadFiles && !previewPath) return;
+    const controller = new AbortController();
+    async function inspect() {
+      setVisibleRows(60);
+      setPickedLabel('Checking exports…');
+      setPreview(null);
+      try {
+        const skipped = (uploadFiles ?? [])
+          .filter((file) => !isPotentialExport(relativePathOf(file)))
+          .map((file) => ({
+            name: relativePathOf(file),
+            status: 'skipped' as const,
+            conversations: 0,
+            reason: 'Unsupported file or account metadata.',
+          }));
+        const entries = uploadFiles
+          ? supported.length
+            ? (await api.previewUpload(supported, uploadCollection, controller.signal, clearFirst))
+                .entries
+            : []
+          : (await api.ingestPreview(previewPath, targetColl, controller.signal, clearFirst))
+              .entries;
+        if (controller.signal.aborted) return;
+        setPreview([...entries, ...skipped]);
+        const total = entries.length + skipped.length;
+        setPickedLabel(`${total} file${total === 1 ? '' : 's'} checked`);
+      } catch (e) {
+        if (!controller.signal.aborted)
+          setPickedLabel(`Preview failed: ${e instanceof Error ? e.message : 'Unknown error'}`);
+      }
     }
-  }, [path, targetColl]);
+    void inspect();
+    return () => controller.abort();
+  }, [
+    uploadFiles,
+    supported,
+    previewPath,
+    previewRevision,
+    targetColl,
+    uploadCollection,
+    clearFirst,
+  ]);
+
+  const onUsePath = () => {
+    setUploadFiles(null);
+    setPreviewPath(path.trim());
+    setPreviewRevision((n) => n + 1);
+  };
 
   const doIndex = useCallback(async () => {
     const useUpload = uploadFiles && supported.length > 0;
-    let coll = targetColl;
-
-    if (useUpload && coll === 'chunks') {
-      const first = relativePathOf(uploadFiles[0]!).replace(/\\/g, '/');
-      coll = first.split('/').filter(Boolean)[0] ?? coll;
-    }
-
+    const coll = useUpload ? uploadCollection : targetColl;
     if (!useUpload && !path.trim()) {
       setStatusMsg({ type: 'err', text: 'Choose a folder or enter a path.' });
       return;
@@ -246,6 +268,7 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
 
     const onProgress = (event: IngestStreamEvent) => {
       if (event.status === 'completed') {
+        setPreviewRevision((n) => n + 1);
         setStatusMsg({
           type: event.result?.errors?.length || event.result?.replacementSkipped ? 'err' : 'info',
           text: formatCompletedMessage(event),
@@ -278,7 +301,7 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
       setProgress(null);
       void onRefresh();
     }
-  }, [uploadFiles, supported, targetColl, path, clearFirst, onRefresh]);
+  }, [uploadFiles, supported, targetColl, uploadCollection, path, clearFirst, onRefresh]);
 
   const realCollections = collections.filter((c) => c !== 'all');
 
@@ -291,6 +314,7 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         </span>
       </div>
 
+      <AgentSourcesPanel onRefresh={onRefresh} />
       <details className="panel" style={{ marginBottom: 16 }}>
         <summary
           style={{ cursor: 'pointer', padding: '12px 14px', fontWeight: 500, listStyle: 'revert' }}
@@ -308,7 +332,8 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         >
           <div>
             <b style={{ color: 'var(--text-1)' }}>OpenRouter</b> — no built-in export. Run a
-            browser-console script, then index the downloaded folder:
+            browser-console script for a batch export, or save individual chats with the bookmark:
+            <CaptureBookmark />
             <ol style={{ margin: '6px 0', paddingLeft: 20, lineHeight: 1.7 }}>
               <li>Open openrouter.ai signed in, with your chat list visible.</li>
               <li>
@@ -386,8 +411,8 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
         <h3>Drop a folder of exports here</h3>
         <p>
           Supported: Google AI Studio, OpenRouter, ChatGPT/OpenAI, Claude/Anthropic, LM Studio, and
-          Grok JSON exports. Subfolders are recursed; account metadata files are skipped
-          automatically.
+          Grok JSON exports, ChatGPT and Claude ZIPs, and Codex and Claude Code JSONL sessions.
+          Subfolders are recursed; account metadata files are skipped automatically.
         </p>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <input
@@ -405,6 +430,20 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
           <button className="btn primary" onClick={() => pickerRef.current?.click()}>
             {Icons.folder} Choose folder
           </button>
+          <label className="btn">
+            Choose exports
+            <input
+              aria-label="Choose export files"
+              type="file"
+              accept=".zip,.json,.jsonl"
+              multiple
+              hidden
+              onChange={(e) => {
+                applyPickedFiles(Array.from(e.target.files ?? []));
+                e.target.value = '';
+              }}
+            />
+          </label>
           {pickedLabel && (
             <span
               id="folderChosenLabel"
@@ -420,7 +459,13 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
           <input
             type="text"
             value={path}
-            onChange={(e) => setPath(e.target.value)}
+            onChange={(e) => {
+              setPath(e.target.value);
+              setPreviewPath('');
+              setUploadFiles(null);
+              setPreview(null);
+              setPickedLabel('');
+            }}
             placeholder="/absolute/path/to/exports"
           />
           <button className="btn" onClick={onUsePath} disabled={!path}>
@@ -479,17 +524,18 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
           <div className="panel-head">
             <h3>Ingest preview</h3>
             <span className="sub">
-              {preview.filter((f) => f.ok).length} ok · {preview.filter((f) => !f.ok).length}{' '}
-              skipped
+              {preview.reduce((sum, f) => sum + f.conversations, 0)} conversations ·{' '}
+              {preview.filter((f) => f.status === 'new').length} new files ·{' '}
+              {preview.filter((f) => f.status === 'reindex').length} to re-index
             </span>
           </div>
           <div style={{ maxHeight: 260, overflow: 'auto' }}>
-            {preview.slice(0, 60).map((f, i) => (
+            {preview.slice(0, visibleRows).map((f, i) => (
               <div
                 key={i}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '20px 1fr auto',
+                  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                   alignItems: 'center',
                   gap: 8,
                   padding: '6px 14px',
@@ -497,27 +543,30 @@ export function IndexingView({ collections, onRefresh }: IndexingViewProps) {
                   fontSize: 12,
                 }}
               >
-                <span style={{ color: f.ok ? 'var(--success)' : 'var(--text-4)' }}>
-                  {f.ok ? Icons.check : '·'}
-                </span>
-                <span
-                  style={{
-                    fontFamily: 'var(--font-mono)',
-                    color: f.ok ? 'var(--text-1)' : 'var(--text-3)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
+                <span title={f.name} style={{ overflowWrap: 'anywhere' }}>
                   {f.name}
                 </span>
-                <span
-                  style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-3)' }}
-                >
-                  {f.note || (f.ok ? '' : 'skipped')}
+                <span style={{ overflowWrap: 'anywhere', fontSize: 'var(--fs-meta)' }}>
+                  {f.status === 'new'
+                    ? 'New'
+                    : f.status === 'reindex'
+                      ? 'Re-index'
+                      : f.status === 'invalid'
+                        ? 'Invalid'
+                        : 'Skipped'}
+                  {f.provider && f.provider !== 'unknown' && ` · ${f.provider}`}
+                  {(f.status === 'new' || f.status === 'reindex') &&
+                    ` · ${f.conversations} conversation${f.conversations === 1 ? '' : 's'}`}
+                  {f.reason && ` · ${f.reason}`}
+                  {!!f.skippedEntries && ` · ${f.skippedEntries} ZIP entries skipped`}
                 </span>
               </div>
             ))}
+            {preview.length > visibleRows && (
+              <button className="btn sm" onClick={() => setVisibleRows((n) => n + 60)}>
+                Show more files ({preview.length - visibleRows} remaining)
+              </button>
+            )}
           </div>
         </div>
       )}

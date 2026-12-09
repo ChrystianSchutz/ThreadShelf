@@ -1,7 +1,15 @@
 import { readdir, readFile } from 'fs/promises';
+import { readExportZip } from './archive-zip.js';
+import { decodeTranscript } from './agent-transcript.js';
 import { join, relative, resolve } from 'path';
 import { parseConversationGroups, detectProvider } from './parser.js';
-import { replaceImportedFiles, type ImportedFile } from './store.js';
+import {
+  AmbiguousRestoredSourceError,
+  hasRestoredSources,
+  resolveImportedSources,
+  replaceImportedFiles,
+  type ImportedFile,
+} from './store.js';
 
 interface DirEntry {
   readonly name: string;
@@ -25,8 +33,9 @@ const SKIP_FILES = new Set(
 export const isExportFileName = (name: string): boolean => {
   const lowerName = name.toLowerCase();
   if (SKIP_FILES.has(lowerName)) return false;
-  if (!lowerName.endsWith('.json') && /^file[-_]/.test(lowerName)) return false;
-  return lowerName.endsWith('.json') || !name.includes('.');
+  return (
+    /\.(?:jsonl?|zip)$/.test(lowerName) || (!name.includes('.') && !/^file[-_]/.test(lowerName))
+  );
 };
 
 const isPotentialExportFile = (entry: { name: string; isFile: () => boolean }): boolean => {
@@ -38,16 +47,21 @@ const getCanonicalExportKey = (fileName: string): string => {
   return lower.endsWith('.json') ? lower.slice(0, -5) : lower;
 };
 
-const collectExportEntries = async (folderPath: string): Promise<DirEntry[]> => {
+const collectExportEntries = async (
+  folderPath: string,
+  includeSkipped = false,
+  signal?: AbortSignal,
+): Promise<DirEntry[]> => {
   const entries: DirEntry[] = [];
 
   const walk = async (currentDir: string): Promise<void> => {
+    signal?.throwIfAborted();
     const dirEntries = await readdir(currentDir, { withFileTypes: true });
     for (const entry of dirEntries) {
       const fullPath = join(currentDir, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.isDirectory() && entry.name !== '.assets') {
         await walk(fullPath);
-      } else if (isPotentialExportFile(entry)) {
+      } else if (isPotentialExportFile(entry) || (includeSkipped && entry.isFile())) {
         entries.push({
           name: entry.name,
           relativePath: relative(folderPath, fullPath),
@@ -61,7 +75,7 @@ const collectExportEntries = async (folderPath: string): Promise<DirEntry[]> => 
   return entries;
 };
 
-const chooseExportFiles = (entries: DirEntry[]): string[] => {
+export const chooseExportFiles = (entries: DirEntry[]): string[] => {
   const byKey = new Map<string, DirEntry>();
 
   for (const entry of entries) {
@@ -82,6 +96,41 @@ export const listExportFiles = async (folderPath: string): Promise<string[]> => 
   const entries = await collectExportEntries(resolved);
   return chooseExportFiles(entries);
 };
+
+export async function listPreviewFiles(folderPath: string, signal: AbortSignal) {
+  const entries = await collectExportEntries(resolve(folderPath), true, signal);
+  const files = chooseExportFiles(entries.filter((entry) => isExportFileName(entry.name)));
+  return { entries, files };
+}
+
+// A browser upload has a random temporary filename. Use its intended source
+// name to choose the same decoder for a preview and the subsequent import.
+export async function readImportFile(
+  path: string,
+  sourceName: string,
+  signal?: AbortSignal,
+  persistAssets = true,
+): Promise<{
+  provider: ReturnType<typeof detectProvider>;
+  parsed: ReturnType<typeof parseConversationGroups>;
+  ignoredEntries: string[];
+}> {
+  signal?.throwIfAborted();
+  if (sourceName.toLowerCase().endsWith('.zip')) {
+    const zip = await readExportZip(path, signal, persistAssets);
+    return {
+      provider: zip.provider,
+      parsed: { conversations: zip.conversations },
+      ignoredEntries: zip.skipped,
+    };
+  }
+  const json = decodeTranscript(await readFile(path, { encoding: 'utf8', signal }));
+  return {
+    provider: detectProvider(json),
+    parsed: parseConversationGroups(json),
+    ignoredEntries: [],
+  };
+}
 
 export interface ProgressEvent {
   readonly status: string;
@@ -107,11 +156,14 @@ export interface IngestResult {
   readonly errors: string[];
   readonly skippedFiles?: readonly string[];
   readonly replacementSkipped?: boolean;
+  readonly replacementBlocked?: string;
   readonly providers: Record<string, number>;
   readonly elapsedMs: number;
 }
 
 export interface IngestOptions {
+  readonly expectedProvider?: 'codex' | 'claude-code';
+  readonly validateFile?: (file: string) => Promise<void>;
   readonly clearFirst?: boolean;
   readonly onProgress?: (data: ProgressEvent) => void;
   readonly signal?: AbortSignal;
@@ -170,6 +222,7 @@ const ingestFilesInternal = async (
   let totalConversations = 0;
   const ingestedFiles: string[] = [];
   const stagedFiles: ImportedFile[] = [];
+  const ignoredEntries: string[] = [];
   const skippedFiles: string[] = [];
   const providers: Record<string, number> = {};
   const startTime = Date.now();
@@ -182,6 +235,37 @@ const ingestFilesInternal = async (
     totalTokens: 0,
     elapsedMs: 0,
   });
+
+  const planTogether = !clearFirst && files.length > 1 && (await hasRestoredSources(collection));
+  const stage = clearFirst || planTogether;
+  const indexFile = async (imported: ImportedFile, fileIndex: number, plannedSource?: string) => {
+    if (planTogether) await opts.validateFile?.(imported.sourceFile);
+    const previousTokens = totalTokens;
+    totalChunks += await replaceImportedFiles(collection, [imported], {
+      signal: opts.signal,
+      plannedSource,
+      onEmbeddingProgress: (done, total, tokens) => {
+        totalTokens = previousTokens + tokens;
+        onProgress({
+          status: 'progress',
+          phase: 'embedding',
+          totalFiles,
+          processedFiles: fileIndex,
+          currentFile: imported.sourceFile,
+          totalChunks,
+          totalTokens,
+          elapsedMs: Date.now() - startTime,
+          embeddingDone: done,
+          embeddingTotal: total,
+          progressPercent:
+            (stage ? 20 : 0) +
+            ((stage ? 75 : 95) * (fileIndex + done / Math.max(total, 1))) / Math.max(totalFiles, 1),
+        });
+      },
+    });
+    ingestedFiles.push(imported.sourceFile);
+    totalConversations += imported.conversations.length;
+  };
 
   for (const filePath of files) {
     opts.signal?.throwIfAborted();
@@ -199,23 +283,15 @@ const ingestFilesInternal = async (
         providers,
       });
 
-      const raw = await readFile(filePath, 'utf-8');
+      await opts.validateFile?.(filePath);
+      const {
+        parsed,
+        provider,
+        ignoredEntries: ignored,
+      } = await readImportFile(filePath, filePath, opts.signal);
+      for (const name of ignored) ignoredEntries.push(name);
       opts.signal?.throwIfAborted();
-
-      // Parse once, use for both detection and extraction
-      let jsonData: unknown;
-      try {
-        jsonData = JSON.parse(raw);
-      } catch {
-        errors.push(`${filePath}: Invalid JSON`);
-        processedFiles++;
-        continue;
-      }
-
-      const provider = detectProvider(jsonData);
       providers[provider] = (providers[provider] || 0) + 1;
-
-      const parsed = parseConversationGroups(jsonData as string | object);
 
       if (parsed.error) {
         errors.push(`${filePath}: ${parsed.error}`);
@@ -223,18 +299,19 @@ const ingestFilesInternal = async (
         continue;
       }
 
-      if (parsed.conversations.length === 0) {
+      if (
+        parsed.conversations.length === 0 ||
+        (opts.expectedProvider && provider !== opts.expectedProvider)
+      ) {
         skippedFiles.push(filePath);
         processedFiles++;
         continue;
       }
 
-      totalConversations += parsed.conversations.length;
-
       onProgress({
         status: 'progress',
-        phase: clearFirst ? 'reading' : 'embedding',
-        progressPercent: clearFirst ? (20 * processedFiles) / Math.max(totalFiles, 1) : undefined,
+        phase: stage ? 'reading' : 'embedding',
+        progressPercent: stage ? (20 * processedFiles) / Math.max(totalFiles, 1) : undefined,
         totalFiles,
         processedFiles,
         currentFile: filePath,
@@ -246,31 +323,8 @@ const ingestFilesInternal = async (
       });
 
       const imported = { sourceFile: filePath, provider, conversations: parsed.conversations };
-      if (clearFirst) stagedFiles.push(imported);
-      else {
-        const previousTokens = totalTokens;
-        totalChunks += await replaceImportedFiles(collection, [imported], {
-          signal: opts.signal,
-          onEmbeddingProgress: (done, total, tokens) => {
-            totalTokens = previousTokens + tokens;
-            onProgress({
-              status: 'progress',
-              phase: 'embedding',
-              totalFiles,
-              processedFiles,
-              currentFile: filePath,
-              totalChunks,
-              totalTokens,
-              elapsedMs: Date.now() - startTime,
-              embeddingDone: done,
-              embeddingTotal: total,
-              progressPercent:
-                (95 * (processedFiles + done / Math.max(total, 1))) / Math.max(totalFiles, 1),
-            });
-          },
-        });
-        ingestedFiles.push(filePath);
-      }
+      if (stage) stagedFiles.push(imported);
+      else await indexFile(imported, processedFiles);
     } catch (e) {
       if (opts.signal?.aborted) throw opts.signal.reason;
       errors.push(`${filePath}: ${(e as Error).message}`);
@@ -279,8 +333,8 @@ const ingestFilesInternal = async (
     processedFiles++;
     onProgress({
       status: 'progress',
-      phase: clearFirst ? 'reading' : undefined,
-      progressPercent: ((clearFirst ? 20 : 95) * processedFiles) / Math.max(totalFiles, 1),
+      phase: stage ? 'reading' : undefined,
+      progressPercent: ((stage ? 20 : 95) * processedFiles) / Math.max(totalFiles, 1),
       totalFiles,
       processedFiles,
       currentFile: filePath,
@@ -292,7 +346,23 @@ const ingestFilesInternal = async (
     });
   }
 
-  const replacementSkipped =
+  if (planTogether) {
+    // Preserve per-file error handling, but determine ambiguous source identities
+    // using the whole batch before the first successful import creates a binding.
+    const plan = await resolveImportedSources(collection, stagedFiles);
+    for (const [index, file] of stagedFiles.entries()) {
+      opts.signal?.throwIfAborted();
+      try {
+        await indexFile(file, index, plan[index]!.sourceFile);
+      } catch (e) {
+        if (opts.signal?.aborted) throw opts.signal.reason;
+        errors.push(`${file.sourceFile}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  let replacementBlocked: string | undefined;
+  let replacementSkipped =
     clearFirst && (errors.length > 0 || skippedFiles.length > 0 || stagedFiles.length === 0);
   if (clearFirst && !replacementSkipped) {
     try {
@@ -316,13 +386,23 @@ const ingestFilesInternal = async (
         },
       });
       ingestedFiles.push(...stagedFiles.map((file) => file.sourceFile));
+      totalConversations = stagedFiles.reduce(
+        (count, file) => count + file.conversations.length,
+        0,
+      );
     } catch (error) {
       if (opts.signal?.aborted) throw opts.signal.reason;
+      if ((error as { status?: number }).status === 409) {
+        replacementSkipped = true;
+        replacementBlocked = (error as Error).message;
+      }
       errors.push(`Collection replacement: ${(error as Error).message}`);
+      if (error instanceof AmbiguousRestoredSourceError) replacementSkipped = true;
     }
   }
 
   return {
+    ...(ignoredEntries.length ? { ignoredEntries } : {}),
     conversations: replacementSkipped ? 0 : totalConversations,
     ingested: totalChunks,
     totalTokens,
@@ -330,6 +410,7 @@ const ingestFilesInternal = async (
     errors,
     ...(skippedFiles.length ? { skippedFiles } : {}),
     ...(replacementSkipped ? { replacementSkipped: true } : {}),
+    ...(replacementBlocked ? { replacementBlocked } : {}),
     providers,
     elapsedMs: Date.now() - startTime,
   };

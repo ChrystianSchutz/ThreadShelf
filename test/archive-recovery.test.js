@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { connect, MergeInsertBuilder } from '@lancedb/lancedb';
 
 const root = await mkdtemp(join(tmpdir(), 'threadshelf-recovery-'));
@@ -77,6 +78,183 @@ const deferred = () => {
 };
 
 describe('durable archive and index recovery', { concurrency: false, timeout: 60_000 }, () => {
+  it('previews restored sources while the first vector table is being published', async () => {
+    const collection = 'restored_first_index';
+    const portable = 'archive://' + createHash('sha256').update('first import').digest('hex');
+    await store.restoreFileRows(collection, portable, 'openai', [conversation()]);
+    // LanceDB lists the table directory before its first manifest is published.
+    await mkdir(join(process.env.LANCEDB_PATH, collection + '.lance'));
+    assert.ok((await db.tableNames()).includes(collection));
+    assert.deepEqual(await store.listImportSourceFiles(collection), [portable]);
+    const legacy = 'existing-export.json';
+    await db.createTable(collection, [{ sourceFile: legacy, vector: [0.1] }]);
+    assert.deepEqual((await store.listImportSourceFiles(collection)).sort(), [portable, legacy]);
+  });
+
+  it('keeps restored thread links and local continuations across moved and updated reimports', async () => {
+    const collection = 'restored_reimport';
+    const portable = 'archive://' + createHash('sha256').update('old location').digest('hex');
+    const original = conversation();
+    const moved = { ...file(), sourceFile: join(root, 'moved', 'export.json') };
+    await store.restoreFileRows(collection, portable, moved.provider, [original]);
+    const target = await chats.resolveStoredThreadGenerationTarget(
+      collection,
+      portable,
+      original.key,
+    );
+    await chats.appendStoredThreadExchange(target, 'Locally authored follow-up', response);
+
+    const added = { ai: 'New upstream answer' };
+    const appended = { ...original, turns: [...original.turns, added] };
+    for (const clearFirst of [false, true]) {
+      await store.replaceImportedFiles(collection, [{ ...moved, conversations: [appended] }], {
+        clearFirst,
+      });
+      const rows = await rawThreads(collection);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].sourceFile, portable);
+      assert.deepEqual(
+        JSON.parse(rows[0].turnsJson).map((t) => t.user || t.ai),
+        [original.turns[0].user, added.ai, 'Locally authored follow-up', response.content],
+      );
+      assert.deepEqual(
+        [...new Set((await rawChunks(collection)).map((r) => r.sourceFile))],
+        [portable],
+      );
+    }
+
+    // The local binding survives changes to the previously matched text.
+    await store.replaceImportedFiles(collection, [
+      { ...moved, conversations: [conversation('Edited upstream question')] },
+    ]);
+    const [bound] = await rawThreads(collection);
+    assert.equal(bound.sourceFile, portable);
+    assert.equal(JSON.parse(bound.turnsJson)[0].user, 'Edited upstream question');
+
+    // A different input with the same basename and key must not take over a bound source.
+    await store.replaceImportedFiles(collection, [
+      { ...moved, sourceFile: join(root, 'other', 'export.json') },
+    ]);
+    assert.equal((await rawThreads(collection)).length, 2);
+  });
+
+  it('prefers the original path hash and leaves ambiguous moved sources independent', async () => {
+    const collection = 'restored_ambiguity';
+    const first = 'archive://' + createHash('sha256').update(source).digest('hex');
+    const second = 'archive://' + createHash('sha256').update('second path').digest('hex');
+    for (const id of [first, second])
+      await store.restoreFileRows(collection, id, 'openai', [conversation()]);
+    const moved = { ...file(), sourceFile: join(root, 'unknown', 'export.json') };
+    await assert.rejects(
+      store.replaceImportedFiles(collection, [moved], { clearFirst: true }),
+      /Multiple restored sources/,
+    );
+    await store.replaceImportedFiles(collection, [moved]);
+    assert.equal((await rawThreads(collection)).length, 3);
+    await store.replaceImportedFiles(collection, [
+      file([conversation('Rewritten original export')]),
+    ]);
+    assert.equal((await rawThreads(collection)).length, 3);
+    assert.equal(
+      JSON.parse((await store.getStoredThreads(collection, first))[0].turnsJson)[0].user,
+      'Rewritten original export',
+    );
+    await store.replaceImportedFiles('other_collection', [file()]);
+    assert.equal((await rawThreads('other_collection'))[0].sourceFile, source);
+  });
+  it('keeps content-only copies and unrelated exports in an additive folder import in either order', async () => {
+    const restored = 'archive://' + 'b'.repeat(64);
+    const old = { key: 'codex:shared', title: 'First prompt', turns: [{ user: 'First prompt' }] };
+    const folder = join(root, 'batch');
+    await mkdir(folder);
+    const copies = [join(folder, 'older.jsonl'), join(folder, 'newer.jsonl')];
+    const extra = join(folder, 'unrelated.jsonl');
+    for (const [path, id, prompts] of [
+      [copies[0], 'shared', ['First prompt']],
+      [copies[1], 'shared', ['First prompt', 'Second prompt']],
+      [extra, 'other', ['Unrelated prompt']],
+    ]) {
+      const records = [
+        { type: 'session_meta', payload: { id } },
+        ...prompts.map((text) => ({
+          type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+        })),
+      ];
+      await writeFile(path, records.map((r) => JSON.stringify(r)).join('\n'));
+    }
+    for (const [i, order] of [copies, [...copies].reverse()].entries()) {
+      const collection = 'restored_batch_' + i;
+      await store.restoreFileRows(collection, restored, 'codex', [old]);
+      const rejected = await ingestFolder(collection, folder, { clearFirst: true });
+      assert.match(rejected.errors[0], /Multiple restored sources or input files/);
+      assert.equal(rejected.replacementSkipped, true);
+      assert.equal(rejected.conversations, 0);
+      assert.deepEqual(
+        (await rawThreads(collection)).map((r) => r.sourceFile),
+        [restored],
+      );
+      const result = await ingestFiles(collection, [order[0], extra, order[1]]);
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.files.length, 3);
+      const saved = await rawThreads(collection);
+      assert.deepEqual(saved.map((r) => r.sourceFile).sort(), [restored, ...copies, extra].sort());
+      assert.equal(saved.find((r) => r.sourceFile === restored).reimportSource, '');
+    }
+  });
+
+  it('prefers the original path over a content copy regardless of batch order', async () => {
+    const archive = 'archive://' + createHash('sha256').update(source).digest('hex');
+    const original = file([conversation('Original file after an edit')]);
+    const copy = { ...file(), sourceFile: join(root, 'copy.json') };
+    for (const [i, order] of [
+      [original, copy],
+      [copy, original],
+    ].entries()) {
+      const collection = 'restored_authority_' + i;
+      await store.restoreFileRows(collection, archive, 'openai', [conversation()]);
+      const plan = await store.resolveImportedSources(collection, order);
+      assert.deepEqual(
+        plan.map((item) => item.sourceFile),
+        order.map((f) => (f === original ? archive : copy.sourceFile)),
+      );
+      await store.replaceImportedFiles(collection, order, { clearFirst: true });
+      const rows = await rawThreads(collection);
+      assert.deepEqual(rows.map((r) => r.sourceFile).sort(), [archive, copy.sourceFile].sort());
+      assert.deepEqual(
+        JSON.parse(rows.find((r) => r.sourceFile === archive).turnsJson),
+        original.conversations[0].turns,
+      );
+    }
+  });
+  it('inspects empty and legacy restored libraries without creating or migrating storage', async () => {
+    const path = join(root, 'legacy-source-preview');
+    const result = await childRun(`
+      import assert from 'node:assert/strict';
+      import { existsSync } from 'node:fs';
+      import { connect } from '@lancedb/lancedb';
+      process.env.LANCEDB_PATH = ${JSON.stringify(path)};
+      const { resolveImportedSources, hasRestoredSources } = await import('./src/store.ts');
+      const files = ${JSON.stringify([file()])};
+      assert.equal(await hasRestoredSources('legacy'), false);
+      assert.deepEqual(await resolveImportedSources('legacy', files), files);
+      assert.equal(existsSync(process.env.LANCEDB_PATH), false);
+      const db = await connect(process.env.LANCEDB_PATH);
+      const uri = 'archive://' + 'c'.repeat(64);
+      const [c] = files[0].conversations;
+      const table = await db.createTable('__threads', [{
+        collection: 'legacy', sourceFile: uri, provider: 'openai', title: c.title,
+        conversationKey: c.key, turnsJson: JSON.stringify(c.turns),
+      }]);
+      const before = await table.version();
+      assert.equal(await hasRestoredSources('legacy'), true);
+      assert.equal((await resolveImportedSources('legacy', files))[0].sourceFile, uri);
+      assert.equal(await table.version(), before);
+      assert.ok(!(await table.schema()).fields.some((f) => f.name === 'reimportSource'));
+    `);
+    assert.equal(result.code, 0, result.output);
+  });
+
   it('lets another collection save while import embedding is paused', async () => {
     await store.replaceImportedFiles('unblocked_chat', [file()]);
     const target = await chats.resolveStoredThreadGenerationTarget(

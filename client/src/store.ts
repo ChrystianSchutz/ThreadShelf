@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { Passage } from './components/ArchiveTools';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { safeLocalStorage } from './safe-storage';
 import type {
@@ -21,6 +22,9 @@ export const favoriteModelKey = (model: FavoriteGenerationModel): string =>
   `${model.provider}\0${model.id}`;
 
 interface UIState {
+  passages: Passage[];
+  savePassage: (p: Passage) => void;
+  removePassage: (id: string) => void;
   theme: Theme;
   toggleTheme: () => void;
   setTheme: (t: Theme) => void;
@@ -65,6 +69,9 @@ const GENERATION_PROVIDERS: readonly GenerationProviderId[] = ['llama-cpp', 'ope
 export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
+      passages: [],
+      savePassage: (p) => set((s) => ({ passages: [p, ...s.passages] })),
+      removePassage: (id) => set((s) => ({ passages: s.passages.filter((p) => p.id !== id) })),
       theme: 'dark',
       toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
       setTheme: (theme) => set({ theme }),
@@ -142,6 +149,7 @@ export const useUIStore = create<UIState>()(
       name: 'threadshelf:ui',
       storage: createJSONStorage(() => safeLocalStorage),
       partialize: (state) => ({
+        passages: state.passages,
         theme: state.theme,
         activeColl: state.activeColl,
         sidebarHidden: state.sidebarHidden,

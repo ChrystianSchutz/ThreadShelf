@@ -1,12 +1,30 @@
-import { Router } from 'express';
+import { Router, type RequestHandler, type ErrorRequestHandler } from 'express';
+import { ArchiveZipValidationError } from '../archive-zip.js';
 import multer from 'multer';
 import { join, basename, dirname, normalize, resolve, relative, isAbsolute } from 'path';
 import { existsSync, mkdirSync } from 'fs';
-import { copyFile, mkdir, rm } from 'fs/promises';
-import { randomUUID } from 'crypto';
+import { copyFile, mkdir, mkdtemp, rm } from 'fs/promises';
+import { tmpdir } from 'node:os';
+import { randomUUID, createHash } from 'crypto';
+import { readFile } from 'node:fs/promises';
+import { requireLoopback } from './loopback.js';
+import { parseConversationGroups } from '../parser.js';
+import {
+  AmbiguousRestoredSourceError,
+  listImportSourceFiles,
+  replaceImportedFiles,
+  resolveImportedSources,
+  type ImportedFile,
+} from '../store.js';
 import { dataPath } from '../paths.js';
-import { ingestFolder, listExportFiles } from '../ingest.js';
-import { listSourceFilesInCollection } from '../store.js';
+import {
+  chooseExportFiles,
+  ingestFolder,
+  isExportFileName,
+  listExportFiles,
+  listPreviewFiles,
+  readImportFile,
+} from '../ingest.js';
 import {
   ValidationError,
   normalizeCollectionName,
@@ -23,6 +41,14 @@ const INCOMING_DIR = join(UPLOADS_DIR, '.incoming');
 const MAX_UPLOAD_SIZE = 500 * 1024 * 1024; // 500 MB
 const MAX_UPLOAD_FILES = 1000;
 
+const uploadLimits = {
+  fileSize: MAX_UPLOAD_SIZE,
+  files: MAX_UPLOAD_FILES,
+  fields: 10,
+  parts: MAX_UPLOAD_FILES + 10,
+  fieldNameSize: 4096,
+};
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, callback) => {
@@ -31,13 +57,7 @@ const upload = multer({
     },
     filename: (_req, _file, callback) => callback(null, randomUUID()),
   }),
-  limits: {
-    fileSize: MAX_UPLOAD_SIZE,
-    files: MAX_UPLOAD_FILES,
-    fields: 10,
-    parts: MAX_UPLOAD_FILES + 10,
-    fieldNameSize: 4096,
-  },
+  limits: uploadLimits,
 });
 
 const tryNormalizeCollectionName = (value: unknown): string => {
@@ -142,11 +162,130 @@ const canonicalSourcePath = (filePath: string): string => {
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
 };
 
-router.get('/api/ingest-preview', async (req, res) => {
+// Explicit Host/Origin checks run app-wide. A browser can omit Origin on GET,
+// so also check the browser's site metadata before reading a preview.
+const requireLocalPreview: RequestHandler = (req, res, next) => {
+  const site = req.get('Sec-Fetch-Site');
+  const referer = req.get('Referer');
+  let allowed = !site || site === 'same-origin' || site === 'none';
+  if (!site && referer) {
+    try {
+      allowed = new URL(referer).origin === req.protocol + '://' + req.get('Host');
+    } catch {
+      allowed = false;
+    }
+  }
+  if (!allowed || req.get('Sec-Fetch-Mode') === 'no-cors') {
+    res.status(403).json({ error: 'Reading a folder on this computer requires a local request.' });
+    return;
+  }
+  next();
+};
+
+function previewReadError(error: unknown, sourceFile: string): string {
+  if (error instanceof ArchiveZipValidationError) return error.message;
+  if (error instanceof SyntaxError) return 'Invalid JSON in archive.';
+  if (error instanceof Error && error.message === 'Invalid JSON') return 'Invalid JSON';
+  return sourceFile.toLowerCase().endsWith('.zip')
+    ? 'Could not read the ZIP archive.'
+    : 'Could not read this file.';
+}
+
+interface PreviewInput {
+  name: string;
+  path: string;
+  sourceFile: string;
+}
+
+async function previewFiles(
+  inputs: PreviewInput[],
+  selected: Set<string>,
+  collection: string,
+  clearFirst: boolean,
+  signal: AbortSignal,
+) {
+  const sources = collection === 'all' ? [] : await listImportSourceFiles(collection);
+  const known = new Set(sources.map(canonicalSourcePath));
+  const checkRestored = sources.some((source) => source.startsWith('archive://'));
+  const candidates: ImportedFile[] = [];
+  const candidateEntries: { status: string }[] = [];
+  const entries = [];
+  for (const { name, path, sourceFile } of inputs) {
+    signal.throwIfAborted();
+    if (!selected.has(path)) {
+      entries.push({
+        name,
+        status: 'skipped',
+        conversations: 0,
+        reason: isExportFileName(basename(sourceFile))
+          ? 'Superseded by another selected copy.'
+          : 'Unsupported file or account metadata.',
+      });
+      continue;
+    }
+    try {
+      const { parsed, provider, ignoredEntries } = await readImportFile(
+        path,
+        sourceFile,
+        signal,
+        false,
+      );
+      const conversations = parsed.conversations.length;
+      const status =
+        parsed.error || !conversations
+          ? 'skipped'
+          : known.has(canonicalSourcePath(sourceFile))
+            ? 'reindex'
+            : 'new';
+      const reason = parsed.error?.startsWith('Invalid JSON:')
+        ? 'Invalid JSON'
+        : parsed.error || (!conversations ? 'No readable conversations.' : undefined);
+      const entry = {
+        name,
+        status,
+        conversations,
+        provider,
+        reason,
+        skippedEntries: ignoredEntries.length,
+      };
+      entries.push(entry);
+      if (checkRestored && !parsed.error && conversations) {
+        candidates.push({ sourceFile, provider, conversations: parsed.conversations });
+        candidateEntries.push(entry);
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      entries.push({
+        name,
+        status: 'invalid',
+        conversations: 0,
+        reason: previewReadError(error, sourceFile),
+      });
+    }
+  }
+  // Match the whole batch, as ingest does. Two copies of a moved export can
+  // be ambiguous even when each looks like a unique match on its own.
+  if (candidates.length) {
+    signal.throwIfAborted();
+    const resolved = await resolveImportedSources(collection, candidates, clearFirst);
+    for (const [i, file] of resolved.entries()) {
+      const original = candidates[i]!;
+      if (file.sourceFile !== original.sourceFile) {
+        candidateEntries[i]!.status = 'reindex';
+        known.add(canonicalSourcePath(original.sourceFile));
+      }
+    }
+  }
+  return { entries, known };
+}
+
+router.get('/api/ingest-preview', requireLoopback, requireLocalPreview, async (req, res) => {
   const folderPath = req.query.folderPath;
   let collection: string;
+  let clearFirst: boolean;
   try {
     collection = normalizeCollectionSelector(req.query.collection);
+    clearFirst = normalizeBoolean(req.query.clearFirst, { field: 'clearFirst' });
   } catch (e) {
     if (e instanceof ValidationError) {
       return res.status(400).json({ error: e.message, field: e.field });
@@ -162,21 +301,150 @@ router.get('/api/ingest-preview', async (req, res) => {
   }
 
   try {
-    const files = await listExportFiles(folderPath as string);
-    const existingFiles = collection === 'all' ? [] : await listSourceFilesInCollection(collection);
-    const existingPaths = new Set(existingFiles.map(canonicalSourcePath));
+    const { signal } = abortOnDisconnect(req, res);
+    const { files, entries: folderEntries } = await listPreviewFiles(folderPath, signal);
+    const inputs = folderEntries.map(({ relativePath, fullPath }) => ({
+      name: relativePath,
+      path: fullPath,
+      sourceFile: fullPath,
+    }));
+    const { entries, known } = await previewFiles(
+      inputs,
+      new Set(files),
+      collection,
+      clearFirst,
+      signal,
+    );
     const duplicates = files
-      .map((filePath) => ({
-        sourceFile: filePath,
-        name: basename(filePath),
-        canonicalPath: canonicalSourcePath(filePath),
+      .map((sourceFile) => ({
+        sourceFile,
+        name: basename(sourceFile),
+        canonicalPath: canonicalSourcePath(sourceFile),
       }))
-      .filter((file) => existingPaths.has(file.canonicalPath));
-
-    res.json({ collection, files, duplicates });
+      .filter((file) => known.has(file.canonicalPath));
+    res.json({ collection, files, duplicates, entries });
   } catch (e) {
-    console.error('[/api/ingest-preview]', e);
-    res.status(500).json({ error: (e as Error).message });
+    if (e instanceof AmbiguousRestoredSourceError)
+      return res.status(409).json({ error: e.message });
+    if (!isAbortError(e) && !res.destroyed)
+      res
+        .status(500)
+        .json({ error: 'Could not inspect this folder. Check its location and read permissions.' });
+  }
+});
+
+router.post(
+  '/api/ingest-preview-upload',
+  requireLoopback,
+  requireLocalPreview,
+  async (req, res) => {
+    const signal = abortOnDisconnect(req, res).signal;
+    const staging = await mkdtemp(join(tmpdir(), 'threadshelf-preview-'));
+    try {
+      const receive = multer({ dest: staging, limits: uploadLimits }).any();
+      await new Promise<void>((done, fail) =>
+        receive(req, res, (error) => (error ? fail(error) : done())),
+      );
+      const files = getUploadedFiles(req.files);
+      if (!files.length) return res.status(400).json({ error: 'No files uploaded.' });
+      const { collectionName, targetDir } = getUploadTarget(
+        files,
+        tryNormalizeCollectionName(req.body?.collectionName),
+      );
+      const clearFirst = normalizeBoolean(req.body?.clearFirst, { field: 'clearFirst' });
+      const inputs: PreviewInput[] = [];
+      // The upload route overwrites matching paths, then indexes the whole collection folder.
+      // Model that view in memory without touching the actual upload destinations.
+      const committed = existsSync(targetDir) ? await listExportFiles(targetDir) : [];
+      const byDestination = new Map<string, PreviewInput>();
+      for (const sourceFile of committed) {
+        byDestination.set(canonicalSourcePath(sourceFile), {
+          name: relative(targetDir, sourceFile),
+          path: sourceFile,
+          sourceFile,
+        });
+      }
+      for (const file of files) {
+        const { rel, relativePath } = uploadRelativePath(file.fieldname);
+        if (!relativePath || !isInsideDirectory(targetDir, join(targetDir, relativePath)))
+          return res.status(400).json({ error: 'Unsafe upload path.' });
+        const sourceFile = join(targetDir, relativePath);
+        const item = { name: rel, path: file.path, sourceFile };
+        inputs.push(item);
+        byDestination.set(canonicalSourcePath(sourceFile), item);
+      }
+      const candidates = [...byDestination.values()].filter((item) =>
+        isExportFileName(basename(item.sourceFile)),
+      );
+      const selected = new Set(
+        chooseExportFiles(
+          candidates.map((item) => ({
+            name: basename(item.sourceFile),
+            relativePath: relative(targetDir, item.sourceFile),
+            fullPath: item.path,
+          })),
+        ),
+      );
+      inputs.push(...candidates.filter((item) => item.path === item.sourceFile));
+      res.json({
+        collection: collectionName,
+        entries: (await previewFiles(inputs, selected, collectionName, clearFirst, signal)).entries,
+      });
+    } catch (error) {
+      if (error instanceof AmbiguousRestoredSourceError)
+        return res.status(409).json({ error: error.message });
+      if (error instanceof ValidationError) return res.status(400).json({ error: error.message });
+      throw error;
+    } finally {
+      await rm(staging, { recursive: true, force: true, maxRetries: 3 });
+    }
+  },
+);
+
+// Staging and cleanup can also fail outside the per-file parser. Keep those
+// filesystem errors out of the default HTTP error response.
+const previewUploadError: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (!res.destroyed) {
+    if (error instanceof multer.MulterError) res.status(400).json({ error: error.message });
+    else res.status(500).json({ error: 'Could not inspect the uploaded files.' });
+  }
+};
+router.use('/api/ingest-preview-upload', previewUploadError);
+
+router.post('/api/ingest-capture', requireLoopback, upload.single('file'), async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'Expected a captured conversation' });
+  try {
+    if (file.size > 16 * 1024 * 1024)
+      return res.status(413).json({ error: 'Captured conversation exceeds 16 MiB' });
+    let data;
+    let url;
+    try {
+      data = JSON.parse(await readFile(file.path, 'utf8'));
+      url = new URL(data.sourceUrl);
+    } catch {
+      return res.status(400).json({ error: 'Invalid capture' });
+    }
+    const room = url.searchParams.get('room');
+    if (url.origin !== 'https://openrouter.ai' || !room || data.platform !== 'openrouter')
+      return res.status(400).json({ error: 'Expected an OpenRouter chat' });
+    const parsed = parseConversationGroups(data);
+    if (
+      parsed.error ||
+      parsed.conversations.length !== 1 ||
+      !parsed.conversations[0]!.key.startsWith('openrouter:')
+    )
+      return res.status(400).json({ error: 'No readable OpenRouter conversation' });
+    const sourceFile = 'capture://openrouter/' + createHash('sha256').update(room).digest('hex');
+    await replaceImportedFiles(
+      'openrouter',
+      [{ sourceFile, provider: 'openrouter', conversations: parsed.conversations }],
+      { signal: abortOnDisconnect(req, res).signal, requireFullCapture: true },
+    );
+    res.json({ saved: true });
+  } finally {
+    await cleanupUploadedTemps([file]);
   }
 });
 
@@ -294,7 +562,7 @@ router.post('/api/ingest-upload-progress', upload.any(), async (req, res) => {
   }
 });
 
-router.post('/api/ingest-progress', async (req, res) => {
+router.post('/api/ingest-progress', requireLoopback, requireLocalPreview, async (req, res) => {
   const folderPath = req.body?.folderPath;
   let clearFirst: boolean;
   try {

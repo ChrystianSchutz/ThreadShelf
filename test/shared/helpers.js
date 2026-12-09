@@ -58,11 +58,20 @@ export const createMixedFixtureFolder = async (root) => {
     ['openrouter', 'openrouter-polish.json'],
     ['lmstudio', 'lmstudio-polish.json'],
     ['grok', 'grok-polish.json'],
+    ['codex', 'codex-session.jsonl'],
+    ['claude-code', 'claude-code-session.jsonl'],
   ];
 
   for (const [folder, fixture] of providers) {
     await mkdir(join(exportsDir, folder), { recursive: true });
-    await copyFile(join(fixturesDir, fixture), join(exportsDir, folder, 'conversation.json'));
+    await copyFile(
+      join(fixturesDir, fixture),
+      join(
+        exportsDir,
+        folder,
+        fixture.endsWith('.jsonl') ? 'conversation.jsonl' : 'conversation.json',
+      ),
+    );
   }
 
   return exportsDir;

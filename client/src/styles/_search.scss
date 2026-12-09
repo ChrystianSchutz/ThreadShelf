@@ -862,3 +862,40 @@
   padding: 13px 16px 11px;
   min-height: 80px;
 }
+
+.archive-tools {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+    margin-block: 12px;
+  }
+  label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    font-size: var(--fs-meta);
+  }
+  label:has(input) {
+    flex: 1 1 220px;
+  }
+  input,
+  select {
+    max-width: 100%;
+    padding: 6px;
+    color: var(--text-1);
+    background: var(--bg-1);
+    border: 1px solid var(--border-1);
+  }
+  .archive-answer {
+    white-space: pre-wrap;
+  }
+}

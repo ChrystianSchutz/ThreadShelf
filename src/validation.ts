@@ -232,6 +232,7 @@ export interface NormalizedTurn {
 }
 
 export interface Turn {
+  readonly archiveAssets?: readonly string[];
   readonly user?: string;
   readonly thinking?: string;
   readonly ai?: string;

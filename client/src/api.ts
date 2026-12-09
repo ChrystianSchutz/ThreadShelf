@@ -1,4 +1,5 @@
 import type {
+  AgentSourceStatus,
   VaultConfig,
   DetectedNoteFolder,
   VaultNote,
@@ -8,6 +9,7 @@ import type {
   CollectionStats,
   ConversationListItem,
   IngestStreamEvent,
+  FilePreview,
   SearchResult,
   ThreadTurn,
   GenerationConfigResponse,
@@ -133,6 +135,18 @@ export const readNdjsonStream = async <T = Record<string, unknown>>(
 };
 
 export const api = {
+  agentSources: () => request<AgentSourceStatus[]>('/api/agent-sources'),
+  previewAgentSource: (id: AgentSourceStatus['id']) =>
+    request<{ files: number; conversations: number; skipped: number }>(
+      '/api/agent-sources/' + id + '/preview',
+      { method: 'POST' },
+    ),
+  updateAgentSource: (id: AgentSourceStatus['id'], action: 'connect' | 'stop', watch: boolean) =>
+    request<AgentSourceStatus>('/api/agent-sources/' + id + '/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ watch }),
+    }),
   vaultConfig(signal?: AbortSignal) {
     return request<VaultConfig>('/api/obsidian/config', { signal });
   },
@@ -551,12 +565,28 @@ export const api = {
     });
   },
 
-  ingestPreview(folderPath: string, collection: string, signal?: AbortSignal) {
+  ingestPreview(folderPath: string, collection: string, signal?: AbortSignal, clearFirst = false) {
     return request<{
       collection: string;
       files: string[];
       duplicates: Array<{ sourceFile: string; name: string; canonicalPath: string }>;
-    }>(buildUrl('/api/ingest-preview', { folderPath, collection }), { signal });
+      entries: FilePreview[];
+    }>(
+      buildUrl('/api/ingest-preview', { folderPath, collection, clearFirst: String(clearFirst) }),
+      { signal },
+    );
+  },
+
+  previewUpload(files: File[], collection: string, signal: AbortSignal, clearFirst = false) {
+    const body = new FormData();
+    body.append('collectionName', collection);
+    body.append('clearFirst', String(clearFirst));
+    for (const file of files) body.append(file.webkitRelativePath || file.name, file);
+    return request<{ collection: string; entries: FilePreview[] }>('/api/ingest-preview-upload', {
+      method: 'POST',
+      body,
+      signal,
+    });
   },
 
   async ingestUpload(files: File[], collectionName: string, clearFirst: boolean) {

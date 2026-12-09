@@ -45,17 +45,28 @@ query changes require inspecting the full report and refreshing the baseline:
 npm run bench:search -- --write-baseline
 ```
 
-The previous 17-conversation baseline gave semantic and keyword-boost Recall@5
-of 1.00 and MRR of 0.975 overall. With distractors, semantic has Recall@5 of
-0.95 and MRR of about 0.907; the resumable-download answer falls to rank seven.
-Keyword search remains at 0.45 Recall@5 and falls from 0.45 to about 0.358 MRR,
-because exact identifier matches now compete with nearby mentions. Keyword-boost
-has Recall@5 of 0.95 and MRR of about 0.882: a misleading support-ticket label
-contains an exact query phrase and outranks the actual cache answer. This is a
-measured limitation for later ranking work, not a ranking change in this
-benchmark. Keyword search still scores zero
-Recall@5 and MRR on paraphrased English, Polish, long-conversation and
-cross-topic queries.
+## Ranking results
+
+On the 40-conversation corpus, keyword boost discounts cosine distance by 10%
+for a chunk containing the full query. Exact matches still take priority for a
+code-like token (such as a filename, version, camel-case symbol or uppercase error code)
+and for quoted queries and diagnostics such as `TypeError:`, `ECONNREFUSED` or `npm ERR!`.
+The same ranking applies within one collection and across collections.
+
+| Keyword boost on the same 20 queries | Before | After |
+| --- | ---: | ---: |
+| Cache invalidation answer rank | 2 | 1 |
+| Overall Recall@1 | 0.775 | 0.825 |
+| Overall Recall@5 | 0.950 | 0.950 |
+| Overall MRR | 0.882 | 0.907 |
+| Identifier Recall@5 / MRR | 1.000 / 0.833 | 1.000 / 0.833 |
+| Polish Recall@5 / MRR | 1.000 / 1.000 | 1.000 / 1.000 |
+
+The support ticket quotes the full cache query but describes a preview badge.
+The answer about invalidating cache entries now ranks first. The other 19
+queries retained their expected conversation ranks in the top ten. The
+resumable-download answer still ranks seventh. Plain semantic search scores
+0.950 Recall@5 and 0.907 MRR; exact substring search scores 0.450 and 0.358.
 
 The benchmark is kept outside `npm run check` because model setup and cache
 state can make the first run take longer than a minute.

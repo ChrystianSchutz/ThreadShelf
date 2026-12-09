@@ -122,6 +122,7 @@ export interface ArchiveInsights {
 }
 
 export interface ThreadTurn {
+  readonly archiveAssets?: readonly string[];
   readonly user?: string;
   readonly thinking?: string;
   readonly ai?: string;
@@ -164,7 +165,9 @@ export interface IngestProgress {
 }
 
 export interface IngestResultSummary {
+  readonly ignoredEntries?: readonly string[];
   readonly replacementSkipped?: boolean;
+  readonly replacementBlocked?: string;
   readonly skippedFiles?: readonly string[];
   readonly conversations?: number;
   readonly ingested?: number;
@@ -195,8 +198,11 @@ export interface StatusMessage {
 
 export interface FilePreview {
   readonly name: string;
-  readonly ok: boolean;
-  readonly note?: string;
+  readonly status: 'new' | 'reindex' | 'skipped' | 'invalid';
+  readonly provider?: string;
+  readonly conversations: number;
+  readonly reason?: string;
+  readonly skippedEntries?: number;
 }
 
 export interface RoleFilters {
@@ -606,4 +612,14 @@ export interface VaultApproval {
   readonly model: string;
   readonly files: readonly string[];
   readonly expiresAt: string;
+}
+export interface AgentSourceStatus {
+  id: 'codex' | 'claude-code';
+  folder: string;
+  available: boolean;
+  watching: boolean;
+  enabled: boolean;
+  busy: boolean;
+  message: string;
+  collection: string;
 }

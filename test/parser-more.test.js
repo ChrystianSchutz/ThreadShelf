@@ -24,6 +24,14 @@ describe('parser malformed input and provider detection', () => {
   it('detects only structurally valid provider markers', () => {
     assert.strictEqual(detectProvider({ chunkedPrompt: { chunks: [] } }), 'google-ai-studio');
     assert.strictEqual(detectProvider({ imagenPrompt: { imagenTurns: [] } }), 'google-ai-studio');
+    assert.strictEqual(
+      detectProvider([{ type: 'session_meta', payload: { id: 'example' } }]),
+      'codex',
+    );
+    assert.strictEqual(
+      detectProvider([{ type: 'user', sessionId: 'sample', message: { role: 'user' } }]),
+      'claude-code',
+    );
     assert.strictEqual(detectProvider({ chat_messages: [] }), 'anthropic');
     assert.strictEqual(detectProvider({ conversations: [{ chat_messages: [] }] }), 'anthropic');
     assert.strictEqual(
