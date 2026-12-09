@@ -7,6 +7,7 @@ import { mkdir, link, rename, writeFile, rm } from 'node:fs/promises';
 import { dataPath } from './paths.js';
 import {
   detectProvider,
+  isAnthropicProjectConversation,
   parseConversationGroups,
   type Conversation,
   type Provider,
@@ -124,7 +125,10 @@ export async function readExportZip(path: string, signal?: AbortSignal, persistA
       const studio =
         /(^|\/)Google AI Studio\//i.test(entry.fileName) &&
         (!name.includes('.') || name.endsWith('.json'));
-      if (!official && !studio) {
+      // Claude exports can keep project conversations in separate JSON files
+      // next to conversations.json; recognize them by content, not by name.
+      const otherJson = !official && !studio && name.toLowerCase().endsWith('.json');
+      if (!official && !studio && !otherJson) {
         skipped.push(entry.fileName);
         continue;
       }
@@ -139,7 +143,8 @@ export async function readExportZip(path: string, signal?: AbortSignal, persistA
       }
       if (Array.isArray(data) && !data.length) continue;
       const kind = detectProvider(data);
-      if (!official && kind !== 'google-ai-studio') {
+      const project = otherJson && kind === 'anthropic' && isAnthropicProjectConversation(data);
+      if (!official && !project && (otherJson || kind !== 'google-ai-studio')) {
         skipped.push(entry.fileName);
         continue;
       }

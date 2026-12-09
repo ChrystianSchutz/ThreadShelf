@@ -136,6 +136,27 @@ export type Provider =
   | 'grok'
   | 'unknown';
 
+/**
+ * One Claude project conversation stored as its own JSON file:
+ * `{ project, messages: [{ role, content: { content } }] }`.
+ */
+export const isAnthropicProjectConversation = (data: unknown): boolean => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const d = data as AnyObj;
+  return (
+    !!d.project &&
+    typeof d.project === 'object' &&
+    Array.isArray(d.messages) &&
+    (d.messages as AnyObj[]).some(
+      (message) =>
+        (message?.role === 'user' || message?.role === 'assistant') &&
+        !!message?.content &&
+        typeof message.content === 'object' &&
+        typeof (message.content as AnyObj).content === 'string',
+    )
+  );
+};
+
 export const detectProvider = (data: unknown): Provider => {
   if (isGoogleAIStudio(data)) return 'google-ai-studio';
   if (isGrokFormat(data)) return 'grok';
@@ -175,20 +196,7 @@ const isAnthropicFormat = (data: unknown): boolean => {
   // Project conversation files in current Anthropic exports use
   // `{ project, messages: [{ role, content: { content } }] }` rather than the
   // top-level export's `chat_messages` array.
-  if (
-    d?.project &&
-    typeof d.project === 'object' &&
-    Array.isArray(d?.messages) &&
-    (d.messages as AnyObj[]).some(
-      (message) =>
-        (message?.role === 'user' || message?.role === 'assistant') &&
-        !!message?.content &&
-        typeof message.content === 'object' &&
-        typeof (message.content as AnyObj).content === 'string',
-    )
-  ) {
-    return true;
-  }
+  if (isAnthropicProjectConversation(d)) return true;
   // Some Anthropic exports wrap the conversation array in an object. The
   // builder has always supported this shape, but provider detection did not,
   // making that code path unreachable through the public parser.
