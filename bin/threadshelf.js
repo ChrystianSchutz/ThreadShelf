@@ -50,7 +50,7 @@ Usage:
   npx threadshelf restore <file> <dir>    Restore a library backup into a new directory
   npx threadshelf backup verify <file>    Verify a library backup and report its contents
   npx threadshelf mcp                     Start the MCP stdio server
-                                          (npx threadshelf-mcp is equivalent)
+                                          (threadshelf-mcp is equivalent once installed)
 
 Options:
   -p, --port <port>   Port to listen on (default 3000, or $PORT)

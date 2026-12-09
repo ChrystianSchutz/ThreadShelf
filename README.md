@@ -381,7 +381,7 @@ The terminal tools come with it:
 npx threadshelf search "what did I decide about caching?"
 npx threadshelf ingest ./my-exports my-collection
 npx threadshelf parse ./chatgpt-export.json
-npx threadshelf-mcp                      # stdio MCP server
+npx threadshelf mcp                      # stdio MCP server
 ```
 
 Your archive is **never** stored inside the npm package: an `npx` install
@@ -701,7 +701,7 @@ ThreadShelf exposes your local index to MCP clients (e.g. Claude Desktop, or any
 MCP-capable agent) over stdio — so a model can search your past chats as a tool.
 
 ```bash
-npx threadshelf mcp   # installed package (npx threadshelf-mcp is equivalent)
+npx -y threadshelf mcp   # published npm package
 npm run mcp           # from a clone
 ```
 
@@ -713,7 +713,7 @@ package:
   "mcpServers": {
     "threadshelf": {
       "command": "npx",
-      "args": ["-y", "threadshelf-mcp"]
+      "args": ["-y", "threadshelf", "mcp"]
     }
   }
 }
