@@ -21,8 +21,12 @@ Requires Node.js 20.19 or newer. The app opens at `http://localhost:3000`.
 ## What it does
 
 - **Chat archive.** Import exports from ChatGPT, Claude, Google AI Studio,
-  OpenRouter, LM Studio and Grok. Search them by meaning, open the full thread
-  and continue it.
+  OpenRouter, LM Studio and Grok, plus your Codex and Claude Code sessions.
+  Search them by meaning, open the full thread and continue it.
+- **Bring and move your history.** Drop ChatGPT and Claude ZIPs as they are,
+  preview before saving, keep agent sessions updated, ask the archive with
+  numbered sources, and back up the whole library to one file you can restore
+  on another computer. [Archive workflows](ARCHIVE_WORKFLOWS.md).
 - **Markdown and Obsidian.** Connect an Obsidian vault, a Logseq graph, an
   OpenClaw workspace or any folder of `.md` files. Local models can search,
   read and create notes; edits need your permission per vault.
@@ -30,7 +34,7 @@ Requires Node.js 20.19 or newer. The app opens at `http://localhost:3000`.
 - **Local models.** Chat with GGUF models through a managed `llama.cpp`,
   including image input. [Chat and local models](GENERATION.md).
 - **MCP and API.** Claude Code, Codex and other MCP clients can search your
-  archive and notes. The same models are served on an OpenAI- and
+  archive and notes; start it with `npx -y threadshelf mcp`. The same models are served on an OpenAI- and
   Anthropic-compatible API. [MCP setup](MCP.md) · [Local model API](LOCAL_API.md).
 
 ![Searching an Obsidian vault](assets/obsidian-notes.png)
@@ -38,8 +42,9 @@ Requires Node.js 20.19 or newer. The app opens at `http://localhost:3000`.
 ## Start here
 
 1. [Getting started](GETTING_STARTED.md): install, import your first export, search.
-2. [Markdown and Obsidian](OBSIDIAN.md): connect your notes.
-3. [FAQ](FAQ.md): privacy, data location, common problems.
+2. [Archive workflows](ARCHIVE_WORKFLOWS.md): ZIPs, agent sessions, backup.
+3. [Markdown and Obsidian](OBSIDIAN.md): connect your notes.
+4. [FAQ](FAQ.md): privacy, data location, common problems.
 
 ## Official sources
 

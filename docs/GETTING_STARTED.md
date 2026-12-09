@@ -71,14 +71,19 @@ Use either path:
 - Folder picker: best for normal use.
 - Manual folder path: useful when browser folder access is awkward or when indexing very large local folders.
 
-Supported inputs are JSON exports from:
+Supported inputs:
 
-- Google AI Studio (the Drive "Google AI Studio" folder; files may have no extension).
-- OpenAI / ChatGPT.
-- Anthropic / Claude.
+- Google AI Studio (the Drive "Google AI Studio" folder or its Drive ZIP; files may have no extension).
+- OpenAI / ChatGPT: the official export ZIP or its `conversations.json`.
+- Anthropic / Claude: the official export ZIP (project conversations included) or its JSON.
+- Codex and Claude Code sessions: use **Add data → Connect Codex or Claude Code sessions**. See [Archive workflows](ARCHIVE_WORKFLOWS.md).
 - OpenRouter JSON created by this project's browser-console export script.
 - LM Studio (`.lmstudio/conversations/*.conversation.json`).
 - Grok / xAI (`prod-grok-backend.json` from an account export).
+
+Before indexing, the preview shows each file's provider, conversation count and
+whether it is new or will be re-indexed. Nothing is saved until you start
+indexing.
 
 The app skips known account metadata files such as `users.json`, `projects.json`, and `message_feedback.json`.
 
