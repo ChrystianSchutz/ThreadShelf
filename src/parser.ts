@@ -437,7 +437,7 @@ const buildGoogleConversation = (data: AnyObj, options: ParseOptions = {}): Pars
       if (!includeUser) continue;
       const text = c.text;
       if (typeof text === 'string' && text.trim()) {
-        turns.push(withMeta({ user: text.trim() }, { createdAt }));
+        turns.push(withMeta({ user: text.trim(), ...attachmentMeta(c) }, { createdAt }));
       } else if (c.driveImage) {
         turns.push(withMeta({ user: '[image]', ...attachmentMeta(c) }, { createdAt }));
       }
