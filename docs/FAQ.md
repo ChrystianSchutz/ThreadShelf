@@ -78,6 +78,13 @@ See [OpenRouter Export](OPENROUTER.md).
 
 No. MCP reads the same local LanceDB collections used by the web UI.
 
+## How do I move my library to another computer?
+
+Open **Settings → Library backup → Download backup**. On the new computer run
+`npx threadshelf backup verify <file>` and then
+`npx threadshelf restore <file> <new-directory>`. Search vectors rebuild
+locally. See [Move your library](ARCHIVE_WORKFLOWS.md#move-your-library).
+
 ## Can I host ThreadShelf for multiple users?
 
 That is not the supported deployment model. ThreadShelf is a single-user local
