@@ -126,11 +126,11 @@ export function validatePortableBackup(input: unknown) {
       provider: r.provider,
       threads: new Map<string, ThreadConversationInput>(),
     };
-    if (g.provider !== r.provider) throw new Error('Inconsistent source provider');
     if (g.threads.has(r.key)) throw new Error('Duplicate thread identity');
     g.threads.set(r.key, {
       key: r.key,
       title: r.title,
+      provider: r.provider,
       turns,
       createdInThreadShelf: r.createdInThreadShelf === true,
       threadCreatedAt: str(r.threadCreatedAt, 50),

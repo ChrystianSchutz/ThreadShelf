@@ -190,6 +190,8 @@ export interface ThreadConversationInput {
   readonly turns: readonly unknown[];
   readonly createdInThreadShelf?: boolean;
   readonly threadCreatedAt?: string;
+  /** Overrides the source provider; one restored source can hold several. */
+  readonly provider?: string;
 }
 
 export interface StoredThreadRow {
@@ -354,7 +356,7 @@ const threadRows = (
     reimportSource,
     conversationKey: conversation.key ?? '',
     title: conversation.title ?? '',
-    provider,
+    provider: conversation.provider || provider,
     ordinal,
     turnCount: conversation.turns.length,
     turnsJson: JSON.stringify(conversation.turns),
