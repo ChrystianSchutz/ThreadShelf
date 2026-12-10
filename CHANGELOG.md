@@ -2,6 +2,14 @@
 
 All notable changes to ThreadShelf are documented here.
 
+## Unreleased
+
+### Fixed
+
+- Starting ThreadShelf on a port that is already taken now stops with a clear
+  message and a suggested `--port`, instead of printing the address and doing
+  nothing.
+
 ## 1.5.0 — 2026-12-09
 
 ### Added

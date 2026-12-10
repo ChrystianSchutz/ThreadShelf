@@ -57,7 +57,18 @@ const portArg = process.argv[2];
 const PORT = Number(portArg ?? process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 
-app.listen(PORT, HOST, () => {
+app.listen(PORT, HOST, (error?: Error) => {
+  // Express 5 passes listen errors here; without this check a busy port still
+  // printed the server address and the process quietly did nothing.
+  if (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    console.error(
+      code === 'EADDRINUSE'
+        ? `Port ${PORT} is already in use. Start ThreadShelf on another port, for example: npx threadshelf --port ${PORT + 1}`
+        : `Could not start the server on ${HOST}:${PORT}: ${error.message}`,
+    );
+    process.exit(1);
+  }
   startIndexRecovery();
   for (const source of Object.values(agentSources)) source.monitor();
   void startLocalApiNetworkListener(PORT);
