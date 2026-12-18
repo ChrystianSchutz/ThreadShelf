@@ -58,6 +58,7 @@
   },
   "scripts": {
     "test": "node scripts/run-node-tests.js test",
+    "version": "node scripts/sync-server-json.js && git add server.json",
     "test:e2e": "node scripts/run-node-tests.js test/e2e",
     "test:playwright": "playwright test",
     "check:repo": "tsx scripts/check-repo-hygiene.ts",

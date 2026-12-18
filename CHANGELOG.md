@@ -10,6 +10,11 @@ All notable changes to ThreadShelf are documented here.
   message and a suggested `--port`, instead of printing the address and doing
   nothing.
 
+### Changed
+
+- Each release is listed in the official MCP Registry automatically after npm
+  publishes it.
+
 ## 1.5.0 — 2026-12-09
 
 ### Added

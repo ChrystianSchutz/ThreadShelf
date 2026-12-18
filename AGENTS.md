@@ -372,6 +372,13 @@ starts it with no clone and no build.
   `publish.yml` as a trusted publisher.
 - Release ritual: `npm version patch` then `git push --follow-tags`. The
   workflow refuses to publish if the tag does not match `package.json`.
+  `npm version` also copies the version into `server.json`
+  (`scripts/sync-server-json.js`).
+- After npm, `publish.yml` calls `.github/workflows/mcp-registry.yml`, which
+  publishes `server.json` to the official MCP Registry through GitHub Actions
+  OIDC (`mcp-publisher login github-oidc`); no registry token is stored. To
+  list a version that is already on npm, run that workflow by hand with the
+  tag (for example `gh workflow run mcp-registry.yml -f ref=v1.5.0`).
 
 ## Known gaps (as of this writing)
 
