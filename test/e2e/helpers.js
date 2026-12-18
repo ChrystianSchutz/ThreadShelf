@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { createServer } from 'net';
 import { mkdtemp, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -12,13 +13,32 @@ import {
 
 export { createMixedFixtureFolder, ingestViaNdjson, repoRoot, stopChildProcess, waitForHealth };
 
-export const startApiServer = async ({
-  prefix = 'threadshelf-e2e-',
-  portBase = 3500,
-  env = {},
-} = {}) => {
+// Ask the OS for a free port. Random ports from fixed ranges collided between
+// test files running in parallel.
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+
+// Callers may still pass portBase; the port now comes from the OS.
+export const startApiServer = async ({ prefix = 'threadshelf-e2e-', env = {} } = {}) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startApiServerOnce({ prefix, env });
+    } catch (error) {
+      if (attempt >= 3 || !/already in use/.test(String(error?.message))) throw error;
+    }
+  }
+};
+
+const startApiServerOnce = async ({ prefix, env }) => {
   const tempRoot = await mkdtemp(join(tmpdir(), prefix));
-  const port = String(portBase + Math.floor(Math.random() * 1000));
+  const port = String(await freePort());
   const baseUrl = `http://127.0.0.1:${port}`;
   const output = [];
   const server = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
@@ -54,9 +74,20 @@ export const startApiServer = async ({
   server.stdout.on('data', (chunk) => output.push(String(chunk)));
   server.stderr.on('data', (chunk) => output.push(String(chunk)));
 
+  let exited;
   try {
-    await waitForHealth(baseUrl);
+    // Fail at once when the server exits (for example on a busy port) instead
+    // of polling a dead address until the health timeout.
+    await Promise.race([
+      waitForHealth(baseUrl),
+      new Promise((_, reject) => {
+        exited = () => reject(new Error(`Server exited before it became healthy (port ${port})`));
+        server.once('exit', exited);
+      }),
+    ]);
+    server.off('exit', exited);
   } catch (error) {
+    server.off('exit', exited);
     await stopChildProcess(server);
     await rm(tempRoot, { recursive: true, force: true });
     const detail = output.join('');

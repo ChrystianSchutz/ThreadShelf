@@ -4,6 +4,12 @@ All notable changes to ThreadShelf are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- Starting ThreadShelf on a port that is already taken now stops with a clear
+  message and a suggested `--port`, instead of printing the address and doing
+  nothing.
+
 ### Changed
 
 - Each release is listed in the official MCP Registry automatically after npm
