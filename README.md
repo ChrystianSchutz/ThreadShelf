@@ -1,5 +1,7 @@
 # ThreadShelf
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-chrystianschutz-threadshelf-55184089/badge.svg)](https://www.tensorblock.co/mcp/servers/github-chrystianschutz-threadshelf-55184089)
+
 **Local-first archive, semantic search, and continuation for your AI conversations.**
 
 [![CI](https://github.com/ChrystianSchutz/ThreadShelf/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrystianSchutz/ThreadShelf/actions/workflows/ci.yml)
